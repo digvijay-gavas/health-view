@@ -106,7 +106,7 @@ export async function authorize(client, onReady = url => console.log('Open this 
       server.on('request', async (req, res) => {
         const reply = (status, body, contentType = 'text/plain') => {
           res.writeHead(status, {'Content-Type': contentType + '; charset=utf-8', 'Cache-Control': 'no-store',
-            'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff',
             'Content-Security-Policy': "default-src 'none'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'"});
           res.end(body);
         };
@@ -117,7 +117,14 @@ export async function authorize(client, onReady = url => console.log('Open this 
             if (req.method === 'GET') {
               return reply(200, '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Health View publisher</title><h1>Health View publisher</h1><p>Enter your Market View PIN, then choose the Google account you use for Health View. The publisher will upload the encrypted journal to health-data.</p><form method="post"><label>Market View PIN <input type="password" name="pin" inputmode="numeric" pattern="[0-9]{4,12}" maxlength="12" autocomplete="off" required></label><p><label><input type="checkbox" name="remember" value="yes"> Remember this publisher on this Windows account</label></p><button>Continue to Google</button></form>', 'text/html');
             }
-            if (req.method !== 'POST' || req.headers.origin !== origin || busy || pin) return reply(403, 'This setup request is unavailable.');
+            const originMatches = req.headers.origin === origin;
+            const originOmitted = [undefined, 'null'].includes(req.headers.origin);
+            const samePage = req.headers['sec-fetch-site'] === 'same-origin';
+            if (req.method !== 'POST' || !(originMatches || originOmitted && samePage)) {
+              return reply(403, 'Open the publisher setup link directly in this browser and submit again.');
+            }
+            if (busy) return reply(409, 'Publisher setup is processing the previous submission.');
+            if (pin) return reply(409, 'Google authorization has already started. Finish the Google sign-in or restart the publisher.');
             busy = true;
             try {
               let body = '';
