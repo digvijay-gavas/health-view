@@ -142,6 +142,7 @@ button:disabled { opacity: .55; cursor: wait; }
   .tick { top: var(--offset); left: auto; right: calc(100% - var(--cross) + .7rem); transform: translateY(-50%); width: max-content; max-width: calc(var(--cross) - 1rem); white-space: normal; text-align: right; line-height: 1.15; }
   .tick::before { top: 50%; bottom: auto; left: calc(100% + .43rem); height: 1px; width: .5rem; }
   .marker { top: var(--offset); left: var(--cross); }
+  .band { top: var(--from); height: var(--size); left: calc(var(--cross) - 9px); width: 5px; }
   .marker-label { bottom: auto; top: 50%; left: calc(100% + .26rem); transform: translateY(-50%); width: clamp(7rem, 48vw, 13rem); text-align: left; }
   #empty { inset: 40% .5rem auto calc(var(--cross) + 1.5rem); text-align: left; }
 }
@@ -157,6 +158,12 @@ dialog .check { display: flex; align-items: center; gap: .4rem; }
 dialog input, dialog textarea, dialog select { min-width: 0; max-width: 100%; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .65rem; }
 #details-period { margin-top: .6rem; white-space: pre-line; }
+#group-summary { margin-top: .7rem; padding: .65rem .8rem; border-left: 3px solid var(--accent); background: var(--canvas); border-radius: 0 8px 8px 0; }
+#group-summary p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#group-summary p + p { margin-top: .5rem; }
+#bands { position: absolute; inset: 0; pointer-events: none; }
+/* Episode spans: faint bars beside the line; nested episodes overlap and read darker. */
+.band { position: absolute; top: calc(48% + 6px); height: 5px; left: var(--from); width: var(--size); border-radius: 3px; background: color-mix(in srgb, var(--accent) 28%, transparent); }
 #group-facts { display: flex; gap: .45rem; flex-wrap: wrap; margin-top: .75rem; }
 #fact-details { padding-top: .8rem; border-top: 1px solid var(--line); }
 #fact-details button { justify-self: start; }

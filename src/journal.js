@@ -4,6 +4,7 @@ export const types = {
   symptom: 'Symptom', test: 'Test', weight: 'Weight', exercise: 'Exercise',
   dose: 'Dose taken', prescription: 'Prescription', treatment: 'Treatment',
   meal: 'Meal', fast: 'Fast', consultation: 'Consultation', followup: 'Follow-up', context: 'Note',
+  episode: 'Episode summary',
 };
 
 const typeSet = new Set(Object.keys(types));
@@ -117,7 +118,7 @@ function simpleFacts(text, source) {
 
 export const statusFor = type => ({
   prescription: 'Prescribed · use unconfirmed', dose: 'Use reported',
-  test: 'Source-reported', meal: 'Meal recorded', fast: 'Fast recorded',
+  test: 'Source-reported', meal: 'Meal recorded', fast: 'Fast recorded', episode: 'Summary',
 })[type] ?? 'Reported';
 
 function legacyType(event) {

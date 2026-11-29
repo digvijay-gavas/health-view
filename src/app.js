@@ -32,7 +32,7 @@ if (previewKey) history.replaceState(null, '', location.pathname + location.sear
 
 const timeline = new TimelineView({
   stage: byId('timeline'), output: byId('viewport'),
-  onGroup: group => showGroup(group.items, group.label, group.counts),
+  onGroup: group => showGroup(group.items, group.label, group.counts, group.episodes),
 });
 const notice = text => { byId('notice').textContent = text; };
 const authStatus = text => { byId('auth-status').textContent = text; };
@@ -70,7 +70,12 @@ const dateDescription = fact => {
   return fact.precision === 'approximate' ? 'Approximate · ' + dates : dates;
 };
 
-function showGroup(items, title, counts = '') {
+function showGroup(items, title, counts = '', episodes = []) {
+  // An episode's own summary comes first; the episode is also listed so it can be opened and edited.
+  byId('group-summary').hidden = !episodes?.length;
+  byId('group-summary').replaceChildren(...(episodes ?? []).map(episode => node('p', episode.body || episode.title)));
+  const grouped = items;
+  items = [...(episodes ?? []), ...items];
   byId('details-heading').textContent = items.length === 1 ? types[items[0].type] : title;
   const days = items.filter(fact => fact.start);
   const dateText = days.length ? dateDescription(dateWindow(days.map(fact => fact.start).sort()[0],
@@ -85,11 +90,11 @@ function showGroup(items, title, counts = '') {
     });
     return button;
   }) : []));
-  const positions = days.map(positionOf);
+  const positions = grouped.filter(fact => fact.start).map(positionOf);
   const first = Math.min(...positions);
   const last = Math.max(...positions);
   const zoomGroup = byId('zoom-group');
-  zoomGroup.hidden = items.length < 2 || last <= first;
+  zoomGroup.hidden = grouped.length < 2 || last <= first;
   zoomGroup.onclick = () => {
     byId('details-dialog').close();
     timeline.move((first + last) / 2, Math.min(timeline.span * .7, Math.max(1, (last - first) * 1.45)));
@@ -323,7 +328,7 @@ exportForm.addEventListener('submit', event => {
     }
     const since = exportField('since').value;
     const selectedOperations = mode === 'visible'
-      ? timeline.groups.flatMap(group => group.items.map(fact => fact.operation))
+      ? [...new Set(timeline.groups.flatMap(group => [...group.items, ...(group.episodes ?? [])]).map(fact => fact.operation))]
       : mode === 'range' ? facts.filter(fact => overlaps(fact, from, to)).map(fact => fact.operation)
         : deltaSince([...allOperations().values()], since ? new Date(since).toISOString() : '', from, to);
     const operations = mode === 'delta' ? selectedOperations : selectedOperations.map(op => ({...op, previous: null}));

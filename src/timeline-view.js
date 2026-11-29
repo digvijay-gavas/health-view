@@ -1,4 +1,4 @@
-import {dateFromDay, dayNumber, markers, relativeLabel, today} from './timeline.js';
+import {ROUTINE, dateFromDay, dayNumber, markers, relativeLabel, today} from './timeline.js';
 
 const inset = 22;
 const dateRange = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'});
@@ -104,6 +104,7 @@ export class TimelineView {
     this.stage.style.setProperty('--today', Math.max(0, future) + 'px');
     document.getElementById('future').hidden = future > length + inset * 2;
     this.groups = markers(this.facts, start, end, length, vertical);
+    this.drawBands(start, end, length);
     this.drawMarkers(length, vertical);
     const empty = document.getElementById('empty');
     const hasDated = this.facts.some(fact => fact.start);
@@ -130,6 +131,18 @@ export class TimelineView {
     document.getElementById('ticks').replaceChildren(...ticks);
   }
 
+  drawBands(start, end, length) {
+    const bands = this.facts.filter(fact => fact.type === 'episode' && fact.start && dayNumber(fact.end) + 1 > start && dayNumber(fact.start) < end)
+      .map(episode => {
+        const from = Math.max(start, dayNumber(episode.start)), to = Math.min(end, dayNumber(episode.end) + 1);
+        const band = make('span', 'band');
+        band.style.setProperty('--from', ((from - start) / this.span * length + inset) + 'px');
+        band.style.setProperty('--size', Math.max(3, (to - from) / this.span * length) + 'px');
+        return band;
+      });
+    document.getElementById('bands').replaceChildren(...bands);
+  }
+
   drawMarkers(length, vertical) {
     const retained = new Set();
     const gap = vertical ? 61 : 141;
@@ -153,16 +166,18 @@ export class TimelineView {
         document.getElementById('markers').append(button);
         if (!this.reduced.matches) button.animate([{opacity: .35}, {opacity: 1}], {duration: 100});
       }
-      const cluster = !group.daily && group.items.length > 1;
+      // The circle counts events only; daily readings that joined the marker are not counted.
+      const events = group.items.filter(fact => !ROUTINE.has(fact.type));
+      const cluster = !group.daily && events.length > 1;
       const period = relativeLabel(group.day);
       button.classList.toggle('cluster', cluster);
       button.classList.toggle('daily', Boolean(group.daily));
-      button.classList.toggle('approximate', !cluster && !group.daily && group.items[0].precision !== 'day');
+      button.classList.toggle('approximate', !cluster && !group.daily && (events[0] ?? group.items[0]).precision !== 'day');
       button.dataset.kind = group.type;
       button.group = group;
       button.setAttribute('aria-label', [group.label, group.counts !== group.label ? group.counts : '', period].filter(Boolean).join(' · '));
       button.style.setProperty('--offset', offset + 'px');
-      button.firstElementChild.textContent = cluster ? String(group.items.length) : '';
+      button.firstElementChild.textContent = cluster ? String(events.length) : '';
       const label = button.lastElementChild;
       const labelCenter = vertical ? offset : clamp(offset, 68, length + inset * 2 - 68);
       label.hidden = !fits(labelCenter) || vertical && (offset < 28 || offset > length + inset * 2 - 28);

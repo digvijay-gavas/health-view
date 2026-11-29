@@ -25,12 +25,13 @@ const wording = {
   prescription: ['prescription', 'prescriptions'], treatment: ['treatment entry', 'treatment entries'],
   consultation: ['visit', 'visits'], followup: ['follow-up', 'follow-ups'],
   meal: ['meal entry', 'meal entries'], fast: ['fast', 'fasts'], context: ['note', 'notes'],
+  episode: ['episode', 'episodes'],
 };
 
 const family = {
   symptom: 'Symptoms', test: 'Tests', weight: 'Weight', exercise: 'Exercise',
   dose: 'Medication', prescription: 'Medication', treatment: 'Medication',
-  meal: 'Nutrition', fast: 'Nutrition', consultation: 'Care', followup: 'Care', context: 'Notes',
+  meal: 'Nutrition', fast: 'Nutrition', consultation: 'Care', followup: 'Care', context: 'Notes', episode: 'Summary',
 };
 
 // Readings taken most days (weight first). They sit on the line as small daily dots instead of
@@ -85,7 +86,33 @@ export function describeGroup(facts) {
   return {label, counts: counted, type: families.size === 1 ? eventTypes[0] : 'mixed'};
 }
 
+// Episodes are written summaries of a period (drafted outside the app, stored like any fact).
+// They are not markers themselves: a group of facts inside one takes the episode's title, so a
+// zoomed-out view reads as what happened rather than a list of item names.
+const inside = (episode, day) => day >= dayNumber(episode.start) && day < dayNumber(episode.end) + 1;
+const spanOf = episode => dayNumber(episode.end) - dayNumber(episode.start);
+
+export function episodeFor(items, episodes) {
+  const days = items.filter(fact => fact.start).map(positionOf);
+  if (!days.length || !episodes.length) return null;
+  const share = episode => days.filter(day => inside(episode, day)).length / days.length;
+  // The narrowest episode that holds nearly all of the group; otherwise two that together do.
+  const holding = episodes.filter(episode => share(episode) >= .75).sort((a, b) => spanOf(a) - spanOf(b));
+  if (holding.length) return {title: holding[0].title, episodes: [holding[0]]};
+  const ranked = episodes.filter(episode => share(episode) >= .25).sort((a, b) => share(b) - share(a) || spanOf(a) - spanOf(b));
+  for (const [i, first] of ranked.entries()) {
+    for (const second of ranked.slice(i + 1)) {
+      if (days.filter(day => inside(first, day) || inside(second, day)).length / days.length < .75) continue;
+      const pair = [first, second].sort((a, b) => a.start.localeCompare(b.start));
+      return {title: pair[0].title + ' → ' + pair[1].title, episodes: pair};
+    }
+  }
+  return null;
+}
+
 export function markers(facts, start, end, length, vertical) {
+  const episodes = facts.filter(fact => fact.type === 'episode' && fact.start);
+  facts = facts.filter(fact => fact.type !== 'episode');
   const scale = length / (end - start);
   const distance = vertical ? 48 : 44;
   const entries = facts.filter(fact => fact.start && dayNumber(fact.end) >= start && dayNumber(fact.start) <= end)
@@ -126,7 +153,13 @@ export function markers(facts, start, end, length, vertical) {
     else daily.push({first: entry.day, days: [entry.day], items: [entry.fact]});
   }
   const shape = (group, extra) => ({...group, offset: (group.day - start) * scale, ...describeGroup(group.items), ...extra});
-  return [...events.map(group => shape(group)),
+  const summarised = group => {
+    const shaped = shape(group);
+    const events = group.items.filter(fact => !isRoutine(fact));
+    const match = events.length > 1 && episodeFor(events, episodes);
+    return match ? {...shaped, label: match.title, episodes: match.episodes} : shaped;
+  };
+  return [...events.map(summarised),
     ...daily.map(({days, items}) => shape({day: days.reduce((a, b) => a + b, 0) / days.length, items}, {daily: true}))]
     .sort((a, b) => a.day - b.day);
 }

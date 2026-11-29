@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dateWindow, deltaSince, importedOperations, journal, materialize, readJournal, upsert} from '../src/journal.js';
-import {dayNumber, describeGroup, markers} from '../src/timeline.js';
+import {dayNumber, describeGroup, episodeFor, markers} from '../src/timeline.js';
 import {unlockClientId} from '../src/vault.js';
 import {JournalDrive} from '../src/journal-drive.js';
 import {publishJournal} from '../scripts/publish.mjs';
@@ -183,4 +183,25 @@ test('routine readings become daily dots unless they share an event marker', () 
   const far = markers(facts, dayNumber('2026-01-01'), dayNumber('2026-12-31'), 300, true);
   assert.equal(far.flatMap(group => group.items).length, facts.length);
   assert.ok(far.filter(group => group.daily).length <= 2, 'daily dots merge when closer than a few pixels');
+});
+
+test('groups inside a written episode take its title; episodes are never markers and weigh-ins never count', () => {
+  const at = (start, type, title, end = start) => ({factId: start + type + title, type, title, start, end,
+    precision: start === end ? 'day' : 'range', measurements: []});
+  const overview = at('2026-03-01', 'episode', 'Example condition: found and treated', '2026-04-30');
+  const found = at('2026-03-01', 'episode', 'Example deficiency found', '2026-03-10');
+  const treated = at('2026-03-11', 'episode', 'Example treatment course', '2026-04-30');
+  const facts = [overview, found, treated, at('2026-03-02', 'test', 'Example panel'), at('2026-03-05', 'symptom', 'Example ache'),
+    at('2026-03-05', 'weight', '60 kg'), at('2026-03-20', 'dose', 'Example injection'), at('2026-03-24', 'dose', 'Example injection')];
+  const wide = markers(facts, dayNumber('2026-02-01'), dayNumber('2026-06-01'), 300, true);
+  assert.ok(wide.every(group => group.items.every(fact => fact.type !== 'episode')));
+  assert.ok(wide.some(group => group.label === 'Example condition: found and treated'));
+  const close = markers(facts, dayNumber('2026-02-25'), dayNumber('2026-04-05'), 400, true);
+  const first = close.find(group => group.items.some(fact => fact.title === 'Example panel'));
+  assert.equal(first.label, 'Example deficiency found');
+  assert.deepEqual(first.episodes.map(e => e.title), ['Example deficiency found']);
+  assert.equal(first.items.filter(fact => fact.type !== 'weight').length, 2, 'the circle counts events only');
+  const events = facts.filter(fact => ['test', 'dose'].includes(fact.type));
+  assert.equal(episodeFor(events, [found, treated]).title, 'Example deficiency found → Example treatment course');
+  assert.equal(episodeFor([at('2026-08-01', 'symptom', 'Later')], [found, treated]), null);
 });
