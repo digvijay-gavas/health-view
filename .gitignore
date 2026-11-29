@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.private/
+*.log
+.env*
+*medical_history*
+health-data/
+playwright-report/
+test-results/
+
