@@ -26,15 +26,16 @@ let syncTimer;
 let syncing = false;
 const lastExported = new Set();
 let identityScript;
+let unlocked = null;
 const previewKey = location.hash.slice(1);
 if (previewKey) history.replaceState(null, '', location.pathname + location.search);
 
 const timeline = new TimelineView({
-  stage: byId('timeline'), slider: byId('zoom'), output: byId('viewport'),
+  stage: byId('timeline'), output: byId('viewport'),
   onGroup: group => showGroup(group.items, group.label, group.counts),
 });
 const notice = text => { byId('notice').textContent = text; };
-const connectionStatus = text => { byId('connection-status').textContent = text; };
+const authStatus = text => { byId('auth-status').textContent = text; };
 
 function allOperations() { return new Map([...stored, ...pending]); }
 
@@ -59,10 +60,6 @@ function addOperations(operations, fit = false) {
     scheduleSync();
   }
   return added;
-}
-
-function markPending() {
-  if (pending.size && !drive) notice('Session only · connect Google Drive or export to keep these changes.');
 }
 
 const dateDescription = fact => {
@@ -183,7 +180,6 @@ factForm.addEventListener('submit', event => {
       if (date < from || date > to) timeline.move(date, timeline.span);
     }
     notice('Fact saved.');
-    markPending();
   } catch (error) { factStatus(error.message); }
 });
 byId('delete-fact').addEventListener('click', () => {
@@ -192,7 +188,6 @@ byId('delete-fact').addEventListener('click', () => {
     previous: dateWindow(editable.start, editable.end, editable.precision), fact: null})]);
   byId('fact-dialog').close();
   notice('Fact deleted.');
-  markPending();
 });
 byId('add').addEventListener('click', () => editFact());
 byId('edit-fact').addEventListener('click', () => {
@@ -203,8 +198,6 @@ byId('undated').addEventListener('click', () => {
   const items = facts.filter(fact => !fact.start);
   showGroup(items, 'Undated facts', describeGroup(items).counts);
 });
-byId('earlier').addEventListener('click', () => timeline.pan(-.32));
-byId('later').addEventListener('click', () => timeline.pan(.32));
 byId('fit').addEventListener('click', () => timeline.fit());
 byId('today').addEventListener('click', () => timeline.goToday());
 for (const button of document.querySelectorAll('button[data-close]')) {
@@ -215,12 +208,13 @@ byId('import-open').addEventListener('click', () => open('import-dialog'));
 const importStatus = text => { byId('import-status').textContent = text; };
 async function importFile(file) {
   if (!file || file.size > 15_000_000) throw new Error('Choose a file under 15 MB.');
+  const session = drive;
   const content = await file.text();
   const isJSON = /\.json$/i.test(file.name);
   const operations = await importedOperations(isJSON ? JSON.parse(content) : content, {name: file.name, text: !isJSON});
+  if (!session || session !== drive) return;
   const added = addOperations(operations, true);
   importStatus(added ? 'Imported ' + added + ' journal changes.' : 'This record has already been imported.');
-  markPending();
 }
 byId('import-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -246,6 +240,7 @@ async function fileBase64(file) {
 }
 extractionForm.addEventListener('submit', async event => {
   event.preventDefault();
+  const session = drive;
   const button = extractionForm.querySelector('button[type="submit"]');
   const data = new FormData(extractionForm);
   const description = String(data.get('description')).trim();
@@ -261,6 +256,7 @@ extractionForm.addEventListener('submit', async event => {
       body: JSON.stringify({description, attachment}), signal: AbortSignal.timeout(120_000),
     });
     const data = await response.json().catch(() => null);
+    if (!session || session !== drive) return;
     if (!response.ok || !Array.isArray(data?.facts)) throw new Error(data?.error || 'The extraction server is unavailable.');
     extracted = data.facts.map(validateFact);
     byId('extraction-results').append(...extracted.map((fact, i) => {
@@ -284,7 +280,6 @@ byId('add-extracted').addEventListener('click', () => {
   extractionForm.reset();
   resetExtraction();
   importStatus('Added ' + items.length + ' reviewed facts.');
-  markPending();
 });
 
 const exportForm = byId('export-form');
@@ -298,7 +293,7 @@ function exportOptions() {
     visible: 'Includes the facts represented by the dots and clusters currently on screen.',
     range: 'Includes dated facts that overlap the selected range.',
     delta: 'Includes additions, edits and deletions. Leave both dates blank to include undated changes.',
-  })[mode] + ' The downloaded JSON is readable without a passphrase.';
+  })[mode] + ' The downloaded JSON is unencrypted.';
   exportStatus('');
 }
 byId('export-open').addEventListener('click', () => {
@@ -384,7 +379,7 @@ async function sync() {
   const initial = new Map(pending);
   syncing = true;
   byId('sync').disabled = byId('disconnect').disabled = true;
-  connectionStatus('Syncing encrypted journal…');
+  notice('Syncing…');
   try {
     const remote = await connection.sync(initial);
     const folder = byId('drive-folder');
@@ -394,12 +389,10 @@ async function sync() {
     stored = new Map([...stored, ...initial, ...remote]);
     for (const id of initial.keys()) pending.delete(id);
     refresh(fit);
-    connectionStatus('Synced · ' + facts.length + ' facts in the journal.');
     notice('Google Drive synced.');
     if (pending.size) scheduleSync();
   } catch (error) {
-    connectionStatus(error.message);
-    notice('Drive sync paused. Unsynced changes are still in this session.');
+    notice(error.message);
   } finally {
     syncing = false;
     byId('sync').disabled = byId('disconnect').disabled = false;
@@ -411,50 +404,119 @@ function scheduleSync() {
   syncTimer = setTimeout(sync, 650);
 }
 
-byId('connection-open').addEventListener('click', () => {
-  open('connection-dialog');
-  loadIdentity().catch(error => connectionStatus(error.message));
+const menu = byId('app-menu');
+const menuButton = menu.querySelector('summary');
+menu.querySelector('.menu-items').addEventListener('click', event => {
+  if (!event.target.closest('button, a')) return;
+  menu.open = false;
+  menuButton.focus();
+}, {capture: true});
+document.addEventListener('click', event => {
+  if (!menu.contains(event.target)) menu.open = false;
 });
-const connectionForm = byId('connection-form');
-connectionForm.addEventListener('submit', async event => {
+menu.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !menu.open) return;
   event.preventDefault();
-  const button = connectionForm.querySelector('button');
-  const data = new FormData(connectionForm);
-  button.disabled = true;
-  connectionStatus('Unlocking Market View configuration…');
-  try {
-    const pin = data.get('pin');
-    const clientId = await unlockClientId(oauthConfig, pin);
-    await loadIdentity();
-    const token = await googleToken(clientId);
-    drive = new JournalDrive(token, pin);
-    connectionForm.reset();
-    connectionForm.hidden = true;
-    byId('drive-actions').hidden = false;
-    await sync();
-  } catch (error) { connectionStatus(error.message); }
-  finally { button.disabled = false; }
-});
-byId('sync').addEventListener('click', sync);
-byId('disconnect').addEventListener('click', () => {
-  clearTimeout(syncTimer);
-  drive = null;
-  stored = new Map();
-  viewed = editable = null;
-  byId('detail-body').textContent = '';
-  byId('detail-title').textContent = '';
-  byId('detail-measurements').replaceChildren();
-  byId('group-facts').replaceChildren();
-  byId('connection-form').hidden = false;
-  byId('drive-actions').hidden = true;
-  byId('drive-folder').hidden = true;
-  byId('drive-folder').removeAttribute('href');
-  refresh();
-  connectionStatus('Disconnected from Google Drive.');
-  notice('');
-  markPending();
+  menu.open = false;
+  menuButton.focus();
 });
 
+const pinForm = byId('pin-form');
+const pinInput = byId('app-pin');
+const signIn = byId('google-sign-in');
+const back = byId('back-to-pin');
+
+function showPin(message = '') {
+  unlocked = null;
+  pinForm.reset();
+  byId('pin-panel').hidden = false;
+  byId('google-panel').hidden = true;
+  authStatus(message);
+  pinInput.focus();
+}
+
+pinForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = pinForm.querySelector('button');
+  const pin = pinInput.value;
+  submit.disabled = pinInput.disabled = true;
+  authStatus('');
+  try {
+    const clientId = await unlockClientId(oauthConfig, pin);
+    unlocked = {clientId, pin};
+    pinForm.reset();
+    byId('pin-panel').hidden = true;
+    byId('google-panel').hidden = false;
+    byId('google-heading').focus();
+    loadIdentity().catch(() => {});
+  } catch (error) {
+    pinForm.reset();
+    authStatus(error.message);
+  } finally {
+    submit.disabled = pinInput.disabled = false;
+    if (!unlocked) pinInput.focus();
+  }
+});
+back.addEventListener('click', () => showPin());
+
+signIn.addEventListener('click', async () => {
+  if (!unlocked) return;
+  signIn.disabled = back.disabled = true;
+  authStatus('Opening Google sign-in…');
+  try {
+    await loadIdentity();
+    const token = await googleToken(unlocked.clientId);
+    const connection = new JournalDrive(token, unlocked.pin);
+    authStatus('Loading your timeline…');
+    const remote = await connection.sync(new Map());
+    drive = connection;
+    unlocked = null;
+    stored = remote;
+    const folder = byId('drive-folder');
+    folder.href = 'https://drive.google.com/drive/folders/' + encodeURIComponent(connection.folderId);
+    folder.hidden = false;
+    authStatus('');
+    byId('auth').hidden = true;
+    byId('journal').hidden = false;
+    refresh(true);
+    byId('timeline-title').focus();
+  } catch (error) {
+    authStatus(error.message);
+  } finally {
+    signIn.disabled = back.disabled = false;
+  }
+});
+
+byId('sync').addEventListener('click', sync);
+byId('disconnect').addEventListener('click', () => {
+  if ([...pending.keys()].some(id => !lastExported.has(id)) &&
+      !confirm('Sign out and discard unsynced changes from this session?')) return;
+  clearTimeout(syncTimer);
+  if (drive) drive.clear();
+  drive = null;
+  stored.clear();
+  pending.clear();
+  lastExported.clear();
+  viewed = editable = null;
+  for (const id of ['details-heading', 'details-period', 'detail-body', 'detail-title', 'detail-source', 'detail-status']) {
+    byId(id).textContent = '';
+  }
+  byId('detail-measurements').replaceChildren();
+  byId('group-facts').replaceChildren();
+  byId('drive-folder').hidden = true;
+  byId('drive-folder').removeAttribute('href');
+  byId('extract-form').reset();
+  byId('import-form').reset();
+  byId('export-form').reset();
+  factForm.reset();
+  resetExtraction();
+  importStatus('');
+  notice('');
+  refresh(true);
+  byId('journal').hidden = true;
+  byId('auth').hidden = false;
+  showPin('Signed out.');
+});
 window.addEventListener('beforeunload', event => {
   if ([...pending.keys()].some(id => !lastExported.has(id))) {
     event.preventDefault();
@@ -463,11 +525,22 @@ window.addEventListener('beforeunload', event => {
 });
 refresh();
 if (previewKey) {
-  fetch('./api/local-history', {headers: {'X-Health-Preview': previewKey}}).then(response => {
-    if (!response.ok) throw new Error('The private preview link has expired.');
-    return response.json();
-  }).then(importedOperations).then(operations => {
-    addOperations(operations, true);
-    markPending();
-  }).catch(error => notice(error.message));
+  const preview = byId('import-preview');
+  preview.hidden = false;
+  preview.addEventListener('click', async () => {
+    const session = drive;
+    preview.disabled = true;
+    try {
+      const response = await fetch('./api/local-history', {headers: {'X-Health-Preview': previewKey}});
+      if (!response.ok) throw new Error('The private preview link has expired.');
+      const operations = await importedOperations(await response.json());
+      if (!session || session !== drive) return;
+      const added = addOperations(operations, true);
+      notice(added ? 'Imported local preview.' : 'This record has already been imported.');
+    } catch (error) {
+      if (session === drive) notice(error.message);
+    } finally {
+      preview.disabled = false;
+    }
+  });
 }

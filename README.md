@@ -2,7 +2,7 @@
 
 A personal health journal on a single proportional timeline. It runs horizontally
 in landscape and vertically in portrait. Drag or scroll to move through time.
-Pinch, Control-scroll, or use the slider to zoom continuously. Dots that would
+Pinch, Control-scroll, or use plus and minus with the timeline focused to zoom. Dots that would
 overlap become clusters with category names and counts. Select a cluster to see
 each fact or zoom to its dates.
 
@@ -37,21 +37,21 @@ exported journal. For simple dated facts, use one line per fact.
 clusters. **Selected date range** exports every current fact that overlaps
 the chosen days. **Change history** exports additions, edits, and deletions,
 optionally limited by change time and event date range. Exports are readable
-JSON and can be imported again. Without Drive, changes stay in the current
+JSON and can be imported again. Unsynced changes stay in the current
 browser session unless exported.
 
 The legacy `npm run ingest` command can still prepare a local version-1
 snapshot. Use `npm run dev -- --history "C:\private\history.md"` to enable the
-keyed preview of a private Markdown source. The preview key stays in the private
+keyed preview of a private Markdown source. After sign-in, use **Import local preview** in the timeline menu to add it. The preview key stays in the private
 runtime directory and is passed to the browser in the URL fragment as before.
 
 ## Google Drive
 
-1. Open **Google Drive** and enter your Market View PIN. Health View bundles the
+1. Enter your Market View PIN on the first screen. Health View bundles the
    same encrypted OAuth web client configuration.
-2. Sign in to the Google account where you want the journal. Health View creates
+2. Choose **Sign in with Google** and select the account for your journal. Health View creates
    its `health-data` folder in My Drive on first connection and reuses it on
-   later connections. The dialog links to the folder.
+   later connections. The timeline menu links to the folder and contains **Sign out**.
 3. For setup, enable Drive API and register the exact Health View origin with
    the existing OAuth client in Google Cloud.
 

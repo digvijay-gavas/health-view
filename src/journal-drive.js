@@ -22,6 +22,13 @@ export class JournalDrive {
     this.writeKeyId = null;
   }
 
+  clear() {
+    this.token = null;
+    this.pin = null;
+    this.cache.clear();
+    this.vaults.clear();
+  }
+
   async request(base, query, options = {}) {
     const url = new URL(base);
     url.search = new URLSearchParams(query);

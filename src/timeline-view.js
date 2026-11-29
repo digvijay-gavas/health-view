@@ -4,9 +4,7 @@ const inset = 22;
 const dateRange = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'});
 const minSpan = 1;
 const maxSpan = 54_750;
-const ratio = maxSpan / minSpan;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
-const spanAt = value => maxSpan / Math.pow(ratio, value / 1000);
 const tickSteps = [1, 2, 3, 7, 14, 21, 30, 60, 90, 180, 365, 730, 1825, 3650, 7300, 18250];
 const make = (tag, className, text) => {
   const element = document.createElement(tag);
@@ -16,9 +14,8 @@ const make = (tag, className, text) => {
 };
 
 export class TimelineView {
-  constructor({stage, slider, output, onGroup}) {
+  constructor({stage, output, onGroup}) {
     this.stage = stage;
-    this.slider = slider;
     this.output = output;
     this.onGroup = onGroup;
     this.orientation = matchMedia('(orientation: portrait)');
@@ -101,7 +98,6 @@ export class TimelineView {
     const length = this.length;
     const vertical = this.vertical;
     document.body.dataset.orientation = vertical ? 'vertical' : 'horizontal';
-    this.slider.value = Math.round(1000 * Math.log(maxSpan / this.span) / Math.log(ratio));
     this.output.textContent = dateRange.formatRange(new Date(dateFromDay(start)), new Date(dateFromDay(end)));
     this.drawTicks(start, end, length);
     this.groups = markers(this.facts, start, end, length, vertical);
@@ -181,7 +177,6 @@ export class TimelineView {
 
   bind() {
     const stage = this.stage;
-    this.slider.addEventListener('input', () => this.zoom(spanAt(Number(this.slider.value)), .5, false));
     stage.addEventListener('wheel', event => {
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.length : 1;

@@ -9,32 +9,58 @@
   <script type="module" src="./src/app.js"></script>
 </head>
 <body>
-  <header class="app-header">
-    <a class="brand" href="./"><span aria-hidden="true">+</span> Health View</a>
-    <button type="button" id="connection-open">Google Drive</button>
-  </header>
-  <main>
-    <section aria-labelledby="timeline-title">
-      <div class="section-head">
-        <h1 id="timeline-title">Health timeline</h1>
+  <main id="auth" class="auth">
+    <div class="auth-card">
+      <p class="brand"><span aria-hidden="true">+</span> Health View</p>
+      <section id="pin-panel" aria-labelledby="pin-heading">
+        <h1 id="pin-heading">Enter your PIN</h1>
+        <form id="pin-form">
+          <label for="app-pin">Market View PIN</label>
+          <input id="app-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,12}" maxlength="12" autocomplete="off" required autofocus>
+          <button type="submit" class="primary">Continue</button>
+        </form>
+      </section>
+      <section id="google-panel" aria-labelledby="google-heading" hidden>
+        <h1 id="google-heading" tabindex="-1">Connect Google Drive</h1>
+        <p class="muted">Sign in to open or create your health-data folder.</p>
         <div class="actions">
-          <button type="button" id="import-open">Import</button>
-          <button type="button" id="export-open">Export</button>
-          <button type="button" id="add" class="primary">+ Add fact</button>
+          <button id="google-sign-in" type="button" class="primary">Sign in with Google</button>
+          <button id="back-to-pin" type="button">Back</button>
         </div>
-      </div>
-      <div class="timeline-controls">
-        <div class="actions" aria-label="Pan">
-          <button type="button" id="earlier" aria-label="Earlier dates">‹</button>
-          <button type="button" id="later" aria-label="Later dates">›</button>
-          <button type="button" id="fit">Fit all</button>
-          <button type="button" id="today">Today</button>
+      </section>
+      <p id="auth-status" role="status"></p>
+    </div>
+  </main>
+
+  <main id="journal" class="journal" hidden>
+    <section aria-labelledby="timeline-title">
+      <header class="timeline-head">
+        <div class="timeline-heading">
+          <h1 id="timeline-title" tabindex="-1">Health timeline</h1>
+          <output id="viewport"></output>
         </div>
-        <label class="zoom-control" for="zoom">Zoom
-          <input id="zoom" type="range" min="0" max="1000" step="1" aria-describedby="zoom-help">
-        </label>
-        <output id="viewport"></output>
-      </div>
+        <div class="timeline-actions">
+          <button type="button" id="add" class="primary icon-action" aria-label="Add fact" title="Add fact">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+          <details id="app-menu" class="app-menu">
+            <summary class="icon-action" aria-label="Menu" title="Menu">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21"><path d="M5 6h14M5 12h14M5 18h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </summary>
+            <div class="menu-items">
+              <button type="button" id="import-open">Import</button>
+              <button type="button" id="export-open">Export</button>
+              <button type="button" id="fit">Fit all</button>
+              <button type="button" id="today">Today</button>
+              <a id="drive-folder" target="_blank" rel="noopener noreferrer" hidden>Open Drive folder</a>
+              <button type="button" id="sync">Sync now</button>
+              <button type="button" id="import-preview" hidden>Import local preview</button>
+              <hr>
+              <button type="button" id="disconnect">Sign out</button>
+            </div>
+          </details>
+        </div>
+      </header>
       <p id="zoom-help" class="sr-only">Drag or scroll to pan. Pinch or Control plus scroll to zoom. Use plus or minus when the timeline has focus.</p>
       <div id="timeline" tabindex="0" role="group" aria-label="Timeline" aria-describedby="zoom-help">
         <div id="axis" aria-hidden="true"></div>
@@ -124,19 +150,5 @@
     </form>
   </dialog>
 
-  <dialog id="connection-dialog" aria-labelledby="connection-heading">
-    <div class="dialog-head"><h2 id="connection-heading">Google Drive</h2><button type="button" data-close aria-label="Close">×</button></div>
-    <form id="connection-form">
-      <p class="muted">Enter your Market View PIN, then sign in to Google to open or create your health-data folder.</p>
-      <label>Market View PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,12}" autocomplete="off" required></label>
-      <button type="submit" class="primary">Connect and sync</button>
-    </form>
-    <div id="drive-actions" class="actions" hidden>
-      <a id="drive-folder" target="_blank" rel="noopener noreferrer" hidden>Open health-data folder</a>
-      <button type="button" id="sync">Sync now</button>
-      <button type="button" id="disconnect">Disconnect</button>
-    </div>
-    <p id="connection-status" role="status"></p>
-  </dialog>
 </body>
 </html>
