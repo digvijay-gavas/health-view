@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises';
 import {basename, dirname, join} from 'node:path';
+import {homedir} from 'node:os';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {JournalDrive, scope} from '../src/journal-drive.js';
@@ -50,7 +51,12 @@ function protect(operation, value) {
   });
 }
 
-async function saveCredentials(path, account) {
+// Shared by the publisher, the admin page and dev:local: one DPAPI-protected file per Windows user.
+export const publisherHome = (home = process.env.HEALTH_PUBLISHER_HOME) =>
+  privatePath(home ?? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'HealthView', 'publisher'));
+export const credentialsFile = home => join(publisherHome(home), 'google.dpapi');
+
+export async function saveCredentials(path, account) {
   await mkdir(dirname(path), {recursive: true, mode: 0o700});
   privatePath(await realpath(dirname(path)));
   const temp = path + '.' + randomBytes(8).toString('hex') + '.tmp';
@@ -60,7 +66,7 @@ async function saveCredentials(path, account) {
   } finally { await rm(temp, {force: true}); }
 }
 
-async function readCredentials(path) {
+export async function readCredentials(path) {
   try {
     const data = await readFile(privatePath(await realpath(path)), 'utf8');
     return JSON.parse(await protect('unprotect', data));
@@ -70,7 +76,7 @@ async function readCredentials(path) {
   }
 }
 
-async function exchange(fields) {
+export async function exchange(fields) {
   const response = await fetch(tokenUrl, {method: 'POST',
     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
     body: new URLSearchParams(fields), signal: AbortSignal.timeout(20_000)});
@@ -193,9 +199,7 @@ async function main() {
   console.log('Validated ' + summary + '.');
   if (values['dry-run']) return;
 
-  const home = values.home ?? (process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'HealthView', 'publisher'));
-  if (!home) throw new Error('Set --home to a private publisher state directory.');
-  const credentialsPath = join(privatePath(home), 'google.dpapi');
+  const credentialsPath = credentialsFile(values.home);
   let account;
   if (values.client) {
     const file = privatePath(await realpath(privatePath(values.client)));

@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/serve.mjs",
+    "dev:local": "node scripts/dev-local.mjs",
     "build": "node scripts/build.mjs",
     "test": "node --test",
     "ingest": "node scripts/ingest.mjs",
-    "publish": "node scripts/publish.mjs"
+    "publish": "node scripts/publish.mjs",
+    "admin": "node scripts/admin.mjs"
   },
   "engines": {
     "node": ">=22"

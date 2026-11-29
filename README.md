@@ -87,6 +87,25 @@ without `--client`. The saved PIN and refresh credentials are encrypted using
 Windows DPAPI for the current Windows user outside the repository. The dry run
 works without Google authorization and prints only counts.
 
+## Admin page and local viewer with your data
+
+Double-click **Health View Admin.vbs** (or run `npm run admin`) to open a page on
+this PC at http://127.0.0.1:5189/. It connects Google once using the publisher's
+setup flow and saves the PIN and refresh credentials in the same DPAPI vault.
+**Check account** confirms that the saved account can unlock and read the journal,
+and reports only a count. **Open timeline** starts the local viewer. **Disconnect**
+removes the saved credentials. The journal in Drive is not changed.
+
+The local viewer (`npm run dev:local`, http://127.0.0.1:5188/) serves `src/`
+directly, so you only need to reload to see edits. It fills the saved PIN and
+skips the Google popup. Drive calls go through the local server with the saved
+credentials, so the browser never holds a real Google token. Drive is read-only by default, so dev code
+cannot change the journal, and edits made there fail to sync. Set `HV_DEV_WRITE=1`
+to allow writes. Both servers listen on 127.0.0.1 only and check the Host header.
+The admin page needs the session key from its launcher. Neither one is copied
+into `dist/`. The local viewer hands the saved PIN to any same-origin page on
+its port, so run it only on your own Windows account.
+
 ## Report and photo extraction
 
 Report extraction is opt-in on the loopback server. Install Claude Code, configure

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Health View Admin</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body>
+<header><span class="brand">Health View <small>ADMIN</small></span><span class="local">This computer only</span></header>
+<main>
+ <p id="notice" class="notice" role="status" aria-live="polite">Opening Health View Admin…</p>
+ <section id="locked" class="panel" hidden><h2>Open Health View Admin from its shortcut</h2><p>Double-click <strong>Health View Admin.vbs</strong> in the health-view folder, or run <code>npm run admin</code>, to open a private admin session.</p></section>
+ <div id="workspace" hidden>
+  <section class="panel"><div class="section-head"><div><p class="eyebrow">01 / ACCOUNT</p><h2>Google Drive</h2></div><span id="google-state" class="badge">Not connected</span></div>
+   <p>Connect the Google account that holds your encrypted <code>health-data</code> journal. The refresh token and PIN are saved encrypted for this Windows user only (the same vault the PC publisher uses).</p>
+   <form id="connect-form"><label for="client">Google Desktop OAuth client file</label><input id="client" type="file" accept=".json,application/json" required><p class="hint">Use a Desktop client from the same Google Cloud project as Health View.</p><button type="submit" id="connect">Connect Google</button></form>
+   <p id="setup" class="feedback" role="status" hidden></p>
+   <div class="actions"><button type="button" id="check" class="secondary">Check account</button><button type="button" id="disconnect" class="secondary">Disconnect</button></div>
+   <p id="check-result" class="feedback" role="status" hidden></p>
+  </section>
+  <section class="panel"><div class="section-head"><div><p class="eyebrow">02 / LOCAL VIEWER</p><h2>Open your timeline</h2></div><span id="viewer-state" class="badge">Stopped</span></div>
+   <p>Opens the viewer from <code>src/</code> on this PC with the PIN and Google sign-in done for you, using the saved account. Drive is read-only here, so development code cannot change your journal.</p>
+   <div class="actions"><button type="button" id="viewer">Open timeline</button><button type="button" id="stop-viewer" class="secondary" hidden>Stop viewer</button></div>
+   <p id="viewer-result" class="feedback" role="status" hidden></p>
+  </section>
+ </div>
+ <footer>Nothing here is deployed. Journal content stays encrypted in Drive; this page reports only whether the account works and how many journal changes it can read.</footer>
+</main>
+</body></html>
