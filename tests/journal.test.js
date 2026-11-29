@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dateWindow, deltaSince, importedOperations, journal, materialize, readJournal, upsert} from '../src/journal.js';
 import {dayNumber, describeGroup, markers} from '../src/timeline.js';
-import {JournalCrypto, readOAuthConfig, unlockClientId} from '../src/vault.js';
+import {unlockClientId} from '../src/vault.js';
 import {JournalDrive} from '../src/journal-drive.js';
 import {parseMarkdown} from '../src/model.js';
 
@@ -56,7 +56,7 @@ test('delta includes moves out of a selected range and deletions, and round-trip
   assert.equal(materialize(roundTrip.slice(0, 2))[0].start, '2026-11-05');
 });
 
-test('Market View config unlocks with its PIN and Drive stores an isolated encrypted delta', async () => {
+test('Market View PIN unlocks its OAuth ID and Drive creates and reuses an encrypted journal folder', async () => {
   const pin = '110234';
   const encoder = new TextEncoder();
   const b64 = value => Buffer.from(value).toString('base64');
@@ -68,45 +68,83 @@ test('Market View config unlocks with its PIN and Drive stores an isolated encry
   const clientId = 'example.apps.googleusercontent.com';
   const ciphertext = b64(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, encoder.encode(clientId)));
   const config = {version: 1, iterations: 600000, salt: b64(salt), iv: b64(iv), ciphertext};
-  const literal = 'export const oauthConfig=Object.freeze(' + JSON.stringify(config, null, 2) + ');';
-  assert.equal(await unlockClientId(readOAuthConfig(literal), pin), clientId);
+  assert.equal(await unlockClientId(config, pin), clientId);
   await assert.rejects(unlockClientId(config, '0000'), /PIN/);
 
   const appFiles = new Map();
-  let writes = 0;
+  const journalFiles = new Map();
+  const folders = new Map();
+  let ids = 0;
   const fetcher = async (url, options) => {
     assert.equal(options.headers.Authorization, 'Bearer fake-token');
+    const space = url.searchParams.get('spaces') ?? url.searchParams.get('space');
+    if (options.method === 'POST' && url.pathname === '/drive/v3/files') {
+      const body = JSON.parse(options.body);
+      assert.equal(body.name, 'health-data');
+      assert.equal(body.mimeType, 'application/vnd.google-apps.folder');
+      assert.equal(body.appProperties.healthViewJournal, '1');
+      folders.set(body.id, body);
+      return Response.json({id: body.id});
+    }
     if (options.method === 'POST') {
-      writes++;
-      assert.equal(url.hostname, 'www.googleapis.com');
       assert.equal(url.searchParams.get('uploadType'), 'multipart');
       assert.doesNotMatch(options.body, /72\.4 kg|Example tablet/);
       const sections = options.body.split('\r\n');
       const metadata = JSON.parse(sections[3]);
-      assert.deepEqual(metadata.parents, ['appDataFolder']);
-      appFiles.set(metadata.id, {metadata, envelope: JSON.parse(sections[7])});
+      const content = JSON.parse(sections[7]);
+      if (metadata.parents[0] === 'appDataFolder') {
+        assert.equal(metadata.name, 'health-view-journal-key-v1.json');
+        assert.equal(Buffer.from(content.secret, 'base64').length, 32);
+        appFiles.set(metadata.id, {metadata: {...metadata, spaces: ['appDataFolder']}, content});
+      } else {
+        assert.deepEqual(metadata.parents, [...folders.keys()]);
+        assert.ok(appFiles.has(metadata.appProperties.healthViewKey));
+        assert.equal(content.secret, undefined);
+        assert.ok(content.ciphertext);
+        journalFiles.set(metadata.id, {metadata, content});
+      }
       return Response.json({id: metadata.id});
     }
     if (url.pathname.endsWith('/generateIds')) {
-      assert.equal(url.searchParams.get('space'), 'appDataFolder');
-      return Response.json({ids: ['id-' + (writes + 1)]});
+      assert.ok(['drive', 'appDataFolder'].includes(space));
+      return Response.json({ids: ['id-' + ++ids]});
     }
-    if (url.searchParams.get('alt') === 'media') return Response.json(appFiles.get(url.pathname.split('/').at(-1)).envelope);
-    assert.equal(url.searchParams.get('spaces'), 'appDataFolder');
-    return Response.json({files: [{id: 'other-app', name: 'market-private.json'}, ...[...appFiles.values()].map(file => file.metadata)]});
+    if (url.pathname !== '/drive/v3/files') {
+      const id = url.pathname.split('/').at(-1);
+      const entry = appFiles.get(id) ?? journalFiles.get(id);
+      return Response.json(url.searchParams.get('alt') === 'media' ? entry.content : entry.metadata);
+    }
+    const query = url.searchParams.get('q');
+    if (space === 'appDataFolder') {
+      assert.match(query, /name = 'health-view-journal-key-v1.json'/);
+      return Response.json({files: [...appFiles.values()].map(file => file.metadata)});
+    }
+    assert.equal(space, 'drive');
+    if (query.includes("name = 'health-data'")) {
+      assert.match(query, /'root' in parents.*healthViewJournal/);
+      return Response.json({files: [...folders.values()]});
+    }
+    assert.ok([...folders.keys()].some(id => query.includes("'" + id + "' in parents")));
+    return Response.json({files: [...journalFiles.values()].map(file => file.metadata)});
   };
-  const passphrase = 'Synthetic health test passphrase';
-  const client = new JournalDrive('fake-token', new JournalCrypto(passphrase), fetcher);
   const operations = await importedOperations(source, {text: true});
   const local = new Map(operations.map(op => [op.id, op]));
-  assert.equal((await client.sync(local)).size, 0);
-  assert.equal(writes, 1);
-  const another = new JournalDrive('fake-token', new JournalCrypto(passphrase), fetcher);
+  const client = new JournalDrive('fake-token', pin, fetcher);
+  await client.sync(new Map());
+  assert.equal(folders.size, 1);
+  assert.equal(appFiles.size, 0);
+  await client.sync(local);
+  assert.equal(appFiles.size, 1);
+  assert.equal(journalFiles.size, 1);
+  const another = new JournalDrive('fake-token', pin, fetcher);
   assert.deepEqual([...await another.sync(local)].map(([id]) => id), operations.map(op => op.id));
-  assert.equal(writes, 1);
-  const wrong = new JournalDrive('fake-token', new JournalCrypto('Wrong synthetic passphrase'), fetcher);
+  assert.equal(another.folderId, client.folderId);
+  assert.equal(folders.size, 1);
+  assert.equal(appFiles.size, 1);
+  assert.equal(journalFiles.size, 1);
+  const wrong = new JournalDrive('fake-token', '100234', fetcher);
   await assert.rejects(wrong.sync(local), /decrypt/);
-  assert.equal(writes, 1);
+  assert.equal(journalFiles.size, 1);
 });
 
 test('legacy version-1 snapshots migrate without dropping approximate or undated facts', async () => {

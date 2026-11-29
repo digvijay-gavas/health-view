@@ -22,6 +22,11 @@ test('timeline imports, zooms and exports facts on desktop and portrait', {
       });
     });
     await page.goto('http://127.0.0.1:5187/');
+    await page.getByRole('button', {name: 'Google Drive'}).click();
+    const connection = page.getByRole('dialog', {name: 'Google Drive'});
+    assert.equal(await connection.locator('input').count(), 1);
+    assert.equal(await connection.getByLabel('Market View PIN').getAttribute('type'), 'password');
+    await connection.getByRole('button', {name: 'Close', exact: true}).click();
     await page.getByRole('button', {name: 'Import', exact: true}).click();
     const source = '- 2026-11-01 | weight | 72.4 kg\n- 2026-11-04 | dose taken | Example taken\n' +
       '- 2026-11-05 | prescription | Example prescription\n- 2026-11-26 | exercise | Jog';

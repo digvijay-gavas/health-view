@@ -47,20 +47,24 @@ runtime directory and is passed to the browser in the URL fragment as before.
 
 ## Google Drive
 
-1. In the **Google Drive** dialog, choose Market View's `src/config.js` or a JSON
-   file containing its encrypted OAuth configuration. Enter the same Market View
-   PIN to unlock the same web OAuth client ID.
-2. Choose a separate journal passphrase of at least 12 characters. Use the same
-   journal passphrase on each device.
-3. Sign in to the Google account where you want the journal. Enable Drive API and
-   register the exact Health View origin with the OAuth client in Google Cloud.
+1. Open **Google Drive** and enter your Market View PIN. Health View bundles the
+   same encrypted OAuth web client configuration.
+2. Sign in to the Google account where you want the journal. Health View creates
+   its `health-data` folder in My Drive on first connection and reuses it on
+   later connections. The dialog links to the folder.
+3. For setup, enable Drive API and register the exact Health View origin with
+   the existing OAuth client in Google Cloud.
 
-Health View requests a fresh `drive.appdata` token. Journal files use a
-Health View prefix in the signed-in account's private Drive application-data
-space. The browser encrypts new changes with AES-256-GCM and a
-PBKDF2-SHA-256-derived key before uploading. The app downloads and merges change
-files on connect and sync. OAuth tokens, passphrases and unencrypted facts stay
-in browser memory.
+Health View requests `drive.file` and `drive.appdata` access. Journal files in
+`health-data` are encrypted before upload. The browser derives the encryption
+key from the PIN and random account-specific key material kept separately in
+the application's hidden Drive data. Use the same Google account and Market
+View PIN on each device. OAuth tokens, the PIN and decrypted facts stay in the
+browser session.
+
+If you saved changes with the earlier passphrase-based version, export its
+journal and import that JSON into this version to move your data to the new
+folder.
 
 ## Report and photo extraction
 

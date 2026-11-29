@@ -127,13 +127,12 @@
   <dialog id="connection-dialog" aria-labelledby="connection-heading">
     <div class="dialog-head"><h2 id="connection-heading">Google Drive</h2><button type="button" data-close aria-label="Close">×</button></div>
     <form id="connection-form">
-      <p class="muted">Use Market View’s encrypted configuration and PIN to connect. Choose a separate passphrase for the health journal and use it on each device.</p>
-      <label>Market View configuration<input name="config" type="file" accept=".js,.json" required></label>
+      <p class="muted">Enter your Market View PIN, then sign in to Google to open or create your health-data folder.</p>
       <label>Market View PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,12}" autocomplete="off" required></label>
-      <label>Journal passphrase<input name="passphrase" type="password" minlength="12" maxlength="1024" autocomplete="off" required></label>
       <button type="submit" class="primary">Connect and sync</button>
     </form>
     <div id="drive-actions" class="actions" hidden>
+      <a id="drive-folder" target="_blank" rel="noopener noreferrer" hidden>Open health-data folder</a>
       <button type="button" id="sync">Sync now</button>
       <button type="button" id="disconnect">Disconnect</button>
     </div>

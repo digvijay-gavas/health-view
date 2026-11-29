@@ -28,16 +28,6 @@ function envelope(value) {
   return {salt, iv, bytes: decode(value.ciphertext)};
 }
 
-export function readOAuthConfig(text) {
-  // Market View publishes a literal object in config.js. Read only its fields.
-  try { return JSON.parse(text); } catch {}
-  const object = text.match(/export\s+const\s+oauthConfig\s*=\s*(?:Object\.freeze\(\s*)?(\{[^{}]*\})/)?.[1];
-  if (!object) throw new Error('Choose the Market View config.js or its encrypted JSON object.');
-  const normalized = object.replace(/([{,]\s*)(\w+)\s*:/g, '$1"$2":')
-    .replace(/'([A-Za-z0-9+/=]+)'/g, '"$1"').replace(/,\s*}/g, '}');
-  return JSON.parse(normalized);
-}
-
 export async function unlockClientId(config, pin) {
   try {
     if (!/^\d{4,12}$/.test(pin)) throw new Error();
@@ -56,7 +46,7 @@ const journalContext = encoder.encode('health.journal.drive.v1');
 export class JournalCrypto {
   constructor(passphrase) {
     if (typeof passphrase !== 'string' || passphrase.length < 12 || passphrase.length > 1024) {
-      throw new Error('Use a journal passphrase with at least 12 characters.');
+      throw new Error('Invalid journal encryption secret.');
     }
     this.passphrase = passphrase;
     this.keys = new Map();
@@ -85,7 +75,7 @@ export class JournalCrypto {
       this.writeSalt ??= salt;
       return document;
     } catch {
-      throw new Error('Could not decrypt the Drive journal. Check the journal passphrase.');
+      throw new Error('Could not decrypt the Drive journal for this account and PIN.');
     }
   }
 }

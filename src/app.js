@@ -4,7 +4,8 @@ import {JournalDrive, scope} from './journal-drive.js';
 import {validDate} from './model.js';
 import {dateFromDay, dayLabel, dayNumber, describeGroup, positionOf, today} from './timeline.js';
 import {TimelineView} from './timeline-view.js';
-import {JournalCrypto, readOAuthConfig, unlockClientId} from './vault.js';
+import {unlockClientId} from './vault.js';
+import {oauthConfig} from './oauth-config.js';
 
 const byId = id => document.getElementById(id);
 const open = id => byId(id).showModal();
@@ -361,9 +362,16 @@ function loadIdentity() {
 
 function googleToken(clientId) {
   return new Promise((resolve, reject) => {
-    const client = window.google.accounts.oauth2.initTokenClient({
+    const oauth = window.google.accounts.oauth2;
+    const client = oauth.initTokenClient({
       client_id: clientId, scope, include_granted_scopes: false,
-      callback: response => response.access_token ? resolve(response.access_token) : reject(new Error('Google Drive consent was not completed.')),
+      callback: response => {
+        if (!response.access_token || !oauth.hasGrantedAllScopes(response, ...scope.split(' '))) {
+          reject(new Error('Grant both requested Google Drive permissions to connect.'));
+          return;
+        }
+        resolve(response.access_token);
+      },
       error_callback: () => reject(new Error('Google sign-in could not open or was closed.')),
     });
     client.requestAccessToken({prompt: 'select_account'});
@@ -379,6 +387,9 @@ async function sync() {
   connectionStatus('Syncing encrypted journal…');
   try {
     const remote = await connection.sync(initial);
+    const folder = byId('drive-folder');
+    folder.href = 'https://drive.google.com/drive/folders/' + encodeURIComponent(connection.folderId);
+    folder.hidden = false;
     const fit = !stored.size && !facts.some(fact => fact.start) && remote.size > 0;
     stored = new Map([...stored, ...initial, ...remote]);
     for (const id of initial.keys()) pending.delete(id);
@@ -412,13 +423,11 @@ connectionForm.addEventListener('submit', async event => {
   button.disabled = true;
   connectionStatus('Unlocking Market View configuration…');
   try {
-    const config = data.get('config');
-    if (config.size > 20_000) throw new Error('Choose the encrypted Market View configuration.');
-    const clientId = await unlockClientId(readOAuthConfig(await config.text()), data.get('pin'));
-    const vault = new JournalCrypto(data.get('passphrase'));
+    const pin = data.get('pin');
+    const clientId = await unlockClientId(oauthConfig, pin);
     await loadIdentity();
     const token = await googleToken(clientId);
-    drive = new JournalDrive(token, vault);
+    drive = new JournalDrive(token, pin);
     connectionForm.reset();
     connectionForm.hidden = true;
     byId('drive-actions').hidden = false;
@@ -438,6 +447,8 @@ byId('disconnect').addEventListener('click', () => {
   byId('group-facts').replaceChildren();
   byId('connection-form').hidden = false;
   byId('drive-actions').hidden = true;
+  byId('drive-folder').hidden = true;
+  byId('drive-folder').removeAttribute('href');
   refresh();
   connectionStatus('Disconnected from Google Drive.');
   notice('');
