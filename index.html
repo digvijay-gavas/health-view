@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <title>Health View</title>
   <link rel="stylesheet" href="./src/style.css">
@@ -37,12 +37,9 @@
       <header class="timeline-head">
         <div class="timeline-heading">
           <h1 id="timeline-title" tabindex="-1">Health timeline</h1>
-          <output id="viewport"></output>
+          <p class="heading-meta"><output id="viewport"></output><button type="button" id="undated" class="chip" hidden></button></p>
         </div>
         <div class="timeline-actions">
-          <button type="button" id="add" class="primary icon-action" aria-label="Add fact" title="Add fact">
-            <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-          </button>
           <details id="app-menu" class="app-menu">
             <summary class="icon-action" aria-label="Menu" title="Menu">
               <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21"><path d="M5 6h14M5 12h14M5 18h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -63,16 +60,19 @@
       </header>
       <p id="zoom-help" class="sr-only">Drag or scroll to pan. Pinch or Control plus scroll to zoom. Use plus or minus when the timeline has focus.</p>
       <div id="timeline" tabindex="0" role="group" aria-label="Timeline" aria-describedby="zoom-help">
+        <div id="future" aria-hidden="true"></div>
         <div id="axis" aria-hidden="true"></div>
         <div id="ticks" aria-hidden="true"></div>
         <div id="markers"></div>
         <p id="empty">Add a fact or import a record to start your timeline.</p>
       </div>
       <div class="timeline-footer">
-        <button type="button" id="undated" hidden></button>
         <p id="notice" role="status"></p>
       </div>
     </section>
+    <button type="button" id="add" class="primary fab" aria-label="Add fact" title="Add fact">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
   </main>
 
   <dialog id="fact-dialog" aria-labelledby="fact-heading">

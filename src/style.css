@@ -54,7 +54,23 @@ button:disabled { opacity: .55; cursor: wait; }
 .auth-card form { display: grid; gap: .55rem; }
 .auth-card .actions { margin-top: 1rem; }
 #auth-status:not(:empty) { margin-top: .8rem; color: var(--muted); }
-.journal { max-width: 95rem; margin: auto; padding: .75rem clamp(.85rem, 4vw, 3rem); }
+.journal {
+  max-width: 95rem; margin: auto; padding: .75rem clamp(.85rem, 4vw, 3rem);
+  height: 100svh; display: flex; flex-direction: column;
+}
+.journal > section { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.heading-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem; }
+.chip {
+  position: relative; padding: .05rem .55rem; border-radius: 999px; font-size: .75rem; line-height: 1.5;
+  color: var(--muted); background: transparent;
+}
+/* Small pill, full-size touch target. */
+.chip::after { content: ''; position: absolute; inset: -10px -4px; }
+.fab {
+  position: fixed; z-index: 4; display: grid; place-items: center; width: 56px; height: 56px; padding: 0;
+  right: max(1rem, env(safe-area-inset-right)); bottom: calc(1rem + env(safe-area-inset-bottom));
+  border-radius: 50%; box-shadow: 0 3px 10px #0003, 0 1px 3px #0002;
+}
 .timeline-head { gap: .5rem; }
 .timeline-heading { min-width: 0; }
 .timeline-heading h1 { font-size: clamp(1.18rem, 3.3vw, 2rem); line-height: 1.24; }
@@ -80,8 +96,8 @@ button:disabled { opacity: .55; cursor: wait; }
 #notice:empty { display: none; }
 #timeline {
   position: relative;
-  height: clamp(15rem, 55vh, 35rem);
-  margin: .65rem 0;
+  flex: 1; min-height: 12rem;
+  margin: .65rem 0 0;
   overflow: hidden;
   cursor: grab;
   touch-action: none;
@@ -89,6 +105,11 @@ button:disabled { opacity: .55; cursor: wait; }
 }
 #timeline.dragging { cursor: grabbing; }
 #axis { position: absolute; inset: 48% 22px auto; height: 1px; background: var(--line); }
+/* Everything after today sits on a slightly different ground, edged by a dashed "today" line. */
+#future {
+  position: absolute; inset: 0 0 0 var(--today); pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 7%, transparent); border-left: 1px dashed var(--line);
+}
 #ticks, #markers { position: absolute; inset: 0; pointer-events: none; }
 .tick { position: absolute; left: var(--offset); top: calc(48% + 1.65rem); transform: translateX(-50%); font-size: .78rem; white-space: nowrap; color: var(--muted); }
 .tick::before { content: ''; width: 1px; height: .5rem; background: var(--line); position: absolute; left: 50%; bottom: calc(100% + 1.15rem); }
@@ -104,16 +125,21 @@ button:disabled { opacity: .55; cursor: wait; }
 .marker:is([data-kind="meal"],[data-kind="fast"]) { --mark: var(--food); }
 .marker-dot { width: 13px; height: 13px; border-radius: 50%; background: var(--mark); display: grid; place-items: center; }
 .marker.approximate .marker-dot { background: var(--canvas); border: 2px dashed var(--mark); }
+/* Routine daily readings: a small dot on the line with a modest hit area so neighbours stay tappable. */
+.marker.daily { width: 28px; height: 28px; z-index: 0; }
+.marker.daily .marker-dot { width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--canvas); }
+.marker.daily .marker-label { font-weight: 450; font-size: .8rem; }
 .marker.cluster .marker-dot { width: auto; min-width: 29px; height: 29px; padding: 0 .25rem; background: var(--panel); border: 1px solid var(--mark); font-size: .76rem; }
 .marker-label { position: absolute; bottom: calc(100% + .48rem); left: calc(50% + var(--label-shift, 0px)); transform: translateX(-50%); text-align: center; width: 8.4rem; font-size: .85rem; line-height: 1.24; font-weight: 550; overflow-wrap: anywhere; pointer-events: none; }
 .marker-label small { display: block; color: var(--muted); margin-top: .22rem; font-weight: 400; font-size: .75rem; }
 #empty { position: absolute; inset: 60% 1rem auto; text-align: center; color: var(--muted); pointer-events: none; }
-.timeline-footer { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem;  }
+.timeline-footer { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; min-height: .5rem; padding-right: 4.5rem; }
 
 @media (orientation: portrait) {
-  #timeline { height: clamp(12rem, 52svh, 30rem); --cross: clamp(5.2rem, 25vw, 8rem); }
+  #timeline { --cross: clamp(5.2rem, 25vw, 8rem); }
+  #future { inset: var(--today) 0 0 0; border-left: 0; border-top: 1px dashed var(--line); }
   #axis { inset: 22px auto 22px var(--cross); height: auto; width: 1px; }
-  .tick { top: var(--offset); left: auto; right: calc(100% - var(--cross) + .7rem); transform: translateY(-50%); }
+  .tick { top: var(--offset); left: auto; right: calc(100% - var(--cross) + .7rem); transform: translateY(-50%); width: max-content; max-width: calc(var(--cross) - 1rem); white-space: normal; text-align: right; line-height: 1.15; }
   .tick::before { top: 50%; bottom: auto; left: calc(100% + .43rem); height: 1px; width: .5rem; }
   .marker { top: var(--offset); left: var(--cross); }
   .marker-label { bottom: auto; top: 50%; left: calc(100% + .26rem); transform: translateY(-50%); width: clamp(7rem, 48vw, 13rem); text-align: left; }

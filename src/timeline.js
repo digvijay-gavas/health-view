@@ -33,6 +33,24 @@ const family = {
   meal: 'Nutrition', fast: 'Nutrition', consultation: 'Care', followup: 'Care', context: 'Notes',
 };
 
+// Readings taken most days (weight first). They sit on the line as small daily dots instead of
+// competing with events, and join an event's marker when they fall on the same spot.
+export const ROUTINE = new Set(['weight']);
+const isRoutine = fact => ROUTINE.has(fact.type);
+
+const brief = (text, max = 20) => {
+  if (text.length <= max) return text;
+  const cut = text.lastIndexOf(' ', max - 1);
+  return text.slice(0, cut > 8 ? cut : max - 1).replace(/[\s,;:.\-–]+$/, '') + '…';
+};
+
+function readings(facts) {
+  const values = facts.flatMap(fact => fact.measurements?.[0] ? [fact.measurements[0]] : []);
+  if (values.length !== facts.length || new Set(values.map(m => m.unit)).size !== 1) return '';
+  const low = Math.min(...values.map(m => m.value)), high = Math.max(...values.map(m => m.value));
+  return (low === high ? String(low) : low + '–' + high) + ' ' + values[0].unit;
+}
+
 export function describeGroup(facts) {
   if (facts.length === 1) return {label: facts[0].title, counts: '', type: facts[0].type};
   const counts = new Map();
@@ -42,9 +60,29 @@ export function describeGroup(facts) {
     const count = counts.get(type);
     return count + ' ' + wording[type][count === 1 ? 0 : 1];
   });
-  const families = [...new Set(categories.map(type => family[type]))];
-  const label = categories.length === 1 ? summary[0] : families.length <= 2 ? families.join(' + ') : 'Mixed activity';
-  return {label, counts: summary.join(' · '), type: families.length === 1 ? categories[0] : 'mixed'};
+  const counted = summary.join(' · ');
+  const events = facts.filter(fact => !isRoutine(fact));
+  const routine = facts.filter(isRoutine);
+  const routineCount = routine.length === 1 ? routine[0].title : routine.length + ' ' + wording[routine[0]?.type ?? 'weight'][1];
+  if (!events.length) return {label: [routineCount, routine.length > 1 && readings(routine)].filter(Boolean).join(' '), counts: counted, type: categories[0]};
+  // Name what was combined: distinct titles, taking one from each family in turn (largest first)
+  // so the label samples every kind of fact, then say how many other items there are.
+  const byFamily = new Map();
+  for (const fact of events) {
+    const titles = byFamily.get(family[fact.type]) ?? byFamily.set(family[fact.type], []).get(family[fact.type]);
+    if (!titles.includes(fact.title)) titles.push(fact.title);
+  }
+  const queues = [...byFamily.values()].sort((a, b) => b.length - a.length);
+  const picked = [];
+  for (let round = 0; picked.length < 2 && queues.some(queue => queue.length > round); round++) {
+    for (const queue of queues) if (picked.length < 2 && queue[round] !== undefined) picked.push(queue[round]);
+  }
+  const distinct = queues.reduce((total, queue) => total + queue.length, 0);
+  const label = picked.map(title => brief(title)).join(', ') + (distinct > picked.length ? ' +' + (distinct - picked.length) + ' more' : '')
+    + (routine.length ? ' · ' + routineCount : '');
+  const families = new Set(events.map(fact => family[fact.type]));
+  const eventTypes = [...new Set(events.map(fact => fact.type))];
+  return {label, counts: counted, type: families.size === 1 ? eventTypes[0] : 'mixed'};
 }
 
 export function markers(facts, start, end, length, vertical) {
@@ -54,7 +92,7 @@ export function markers(facts, start, end, length, vertical) {
     .map(fact => ({fact, day: Math.max(start, Math.min(end, positionOf(fact)))}))
     .sort((a, b) => a.day - b.day || a.fact.factId.localeCompare(b.fact.factId));
   const grouped = [];
-  for (const entry of entries) {
+  for (const entry of entries.filter(entry => !isRoutine(entry.fact))) {
     const last = grouped.at(-1);
     if (last && (entry.day - last.first) * scale < distance) {
       last.items.push(entry.fact);
@@ -75,9 +113,20 @@ export function markers(facts, start, end, length, vertical) {
   }
   const contextual = group => group.items.every(fact => ['context', 'followup'].includes(fact.type));
   const hasMajor = spaced.some(group => !contextual(group));
-  return spaced.filter(group => !(end - start > 400 && hasMajor && contextual(group)))
-    .map(({sum, items}) => {
-      const day = sum / items.length;
-      return {day, items, offset: (day - start) * scale, ...describeGroup(items)};
-    });
+  const events = spaced.filter(group => !(end - start > 400 && hasMajor && contextual(group)))
+    .map(group => ({day: group.sum / group.items.length, items: group.items}));
+  // A routine reading under an event marker joins it; the rest become daily dots, merged only
+  // when they would sit closer than a few pixels apart.
+  const daily = [];
+  for (const entry of entries.filter(entry => isRoutine(entry.fact))) {
+    const host = events.find(group => Math.abs(group.day - entry.day) * scale < distance / 2);
+    if (host) { host.items.push(entry.fact); continue; }
+    const last = daily.at(-1);
+    if (last && (entry.day - last.first) * scale < 8) last.items.push(entry.fact), last.days.push(entry.day);
+    else daily.push({first: entry.day, days: [entry.day], items: [entry.fact]});
+  }
+  const shape = (group, extra) => ({...group, offset: (group.day - start) * scale, ...describeGroup(group.items), ...extra});
+  return [...events.map(group => shape(group)),
+    ...daily.map(({days, items}) => shape({day: days.reduce((a, b) => a + b, 0) / days.length, items}, {daily: true}))]
+    .sort((a, b) => a.day - b.day);
 }

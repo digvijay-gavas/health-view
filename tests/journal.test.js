@@ -38,7 +38,7 @@ test('nearby facts form named clusters using one continuous scale and separate w
   assert.ok(zoomOut.length < zoomIn.length);
   assert.equal(zoomOut.flatMap(group => group.items).length, facts.length);
   const medication = describeGroup(facts.filter(f => f.type === 'dose' || f.type === 'prescription'));
-  assert.equal(medication.label, 'Medication');
+  assert.equal(medication.label, 'Example tablet');
   assert.match(medication.counts, /1 dose taken/);
   assert.match(medication.counts, /1 prescription/);
 });
@@ -155,4 +155,32 @@ test('legacy version-1 snapshots migrate without dropping approximate or undated
   const facts = materialize(await importedOperations(snapshot));
   assert.deepEqual(facts.map(fact => fact.precision), ['approximate', 'undated']);
   assert.equal(facts[0].source, 'legacy.md');
+});
+
+test('cluster labels name the combined items and fold routine readings in briefly', () => {
+  const fact = (type, ...titles) => titles.map((title, i) => ({type, title, factId: type + i,
+    measurements: type === 'weight' ? [{value: Number(title.split(' ')[0]), unit: 'kg'}] : []}));
+  const group = describeGroup([...fact('symptom', 'Sore throat', 'Headache', 'Sore throat'), ...fact('test', 'Complete blood count panel results'),
+    ...fact('dose', 'Paracetamol'), ...fact('weight', '52.2 kg')]);
+  assert.equal(group.label, 'Sore throat, Complete blood… +2 more · 52.2 kg');
+  assert.equal(group.type, 'mixed');
+  assert.match(group.counts, /3 symptoms · 1 dose taken · 1 test · 1 weigh-in/);
+  assert.equal(describeGroup(fact('weight', '51.7 kg', '52.4 kg', '52.0 kg')).label, '3 weigh-ins 51.7–52.4 kg');
+  assert.equal(describeGroup(fact('symptom', 'Cough', 'Fever')).label, 'Cough, Fever');
+  assert.equal(describeGroup([...fact('symptom', 'Example symptom, with a longer description'), ...fact('weight', '52 kg', '53 kg')]).label, 'Example symptom… · 2 weigh-ins');
+});
+
+test('routine readings become daily dots unless they share an event marker', () => {
+  const at = (date, type, title) => ({factId: date + type, type, title, start: date, end: date, precision: 'day',
+    measurements: type === 'weight' ? [{value: Number(title.split(' ')[0]), unit: 'kg'}] : []});
+  const facts = [at('2026-11-10', 'weight', '52.0 kg'), at('2026-11-11', 'weight', '52.1 kg'), at('2026-11-12', 'symptom', 'Cough'),
+    at('2026-11-12', 'weight', '52.3 kg'), at('2026-11-20', 'weight', '52.5 kg')];
+  const near = markers(facts, dayNumber('2026-11-08'), dayNumber('2026-11-22'), 700, true);
+  const event = near.find(group => !group.daily);
+  assert.deepEqual(event.items.map(f => f.title), ['Cough', '52.3 kg']);
+  assert.equal(event.label, 'Cough · 52.3 kg');
+  assert.deepEqual(near.filter(group => group.daily).map(group => group.label), ['52.0 kg', '52.1 kg', '52.5 kg']);
+  const far = markers(facts, dayNumber('2026-01-01'), dayNumber('2026-12-31'), 300, true);
+  assert.equal(far.flatMap(group => group.items).length, facts.length);
+  assert.ok(far.filter(group => group.daily).length <= 2, 'daily dots merge when closer than a few pixels');
 });

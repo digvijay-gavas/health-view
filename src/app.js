@@ -44,7 +44,8 @@ function refresh(fit = false) {
   timeline.setFacts(facts, fit);
   const undated = facts.filter(fact => !fact.start);
   byId('undated').hidden = !undated.length;
-  byId('undated').textContent = 'Undated facts (' + undated.length + ')';
+  byId('undated').textContent = undated.length + ' undated';
+  byId('undated').title = byId('undated').ariaLabel = 'Undated facts (' + undated.length + ')';
   byId('export-open').disabled = !stored.size && !pending.size;
 }
 

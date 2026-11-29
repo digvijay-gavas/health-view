@@ -100,6 +100,9 @@ export class TimelineView {
     document.body.dataset.orientation = vertical ? 'vertical' : 'horizontal';
     this.output.textContent = dateRange.formatRange(new Date(dateFromDay(start)), new Date(dateFromDay(end)));
     this.drawTicks(start, end, length);
+    const future = (today() + 1 - start) / this.span * length + inset;
+    this.stage.style.setProperty('--today', Math.max(0, future) + 'px');
+    document.getElementById('future').hidden = future > length + inset * 2;
     this.groups = markers(this.facts, start, end, length, vertical);
     this.drawMarkers(length, vertical);
     const empty = document.getElementById('empty');
@@ -129,9 +132,13 @@ export class TimelineView {
 
   drawMarkers(length, vertical) {
     const retained = new Set();
-    let lastLabel = -Infinity;
-    for (const group of this.groups) {
-      const key = group.items.map(fact => fact.factId).join('|');
+    const gap = vertical ? 61 : 141;
+    const used = [];
+    const fits = center => used.every(other => Math.abs(other - center) >= gap);
+    // Events claim label space first; daily dots get a label only where one still fits.
+    const order = [...this.groups.filter(group => !group.daily), ...this.groups.filter(group => group.daily)];
+    for (const group of order) {
+      const key = (group.daily ? 'd:' : '') + group.items.map(fact => fact.factId).join('|');
       const offset = group.offset + inset;
       retained.add(key);
       let button = this.nodes.get(key);
@@ -146,10 +153,11 @@ export class TimelineView {
         document.getElementById('markers').append(button);
         if (!this.reduced.matches) button.animate([{opacity: .35}, {opacity: 1}], {duration: 100});
       }
-      const cluster = group.items.length > 1;
+      const cluster = !group.daily && group.items.length > 1;
       const period = relativeLabel(group.day);
       button.classList.toggle('cluster', cluster);
-      button.classList.toggle('approximate', !cluster && group.items[0].precision !== 'day');
+      button.classList.toggle('daily', Boolean(group.daily));
+      button.classList.toggle('approximate', !cluster && !group.daily && group.items[0].precision !== 'day');
       button.dataset.kind = group.type;
       button.group = group;
       button.setAttribute('aria-label', [group.label, group.counts !== group.label ? group.counts : '', period].filter(Boolean).join(' · '));
@@ -157,9 +165,9 @@ export class TimelineView {
       button.firstElementChild.textContent = cluster ? String(group.items.length) : '';
       const label = button.lastElementChild;
       const labelCenter = vertical ? offset : clamp(offset, 68, length + inset * 2 - 68);
-      label.hidden = labelCenter - lastLabel < (vertical ? 61 : 141) || vertical && (offset < 28 || offset > length + inset * 2 - 28);
+      label.hidden = !fits(labelCenter) || vertical && (offset < 28 || offset > length + inset * 2 - 28);
       if (label.hidden) continue;
-      lastLabel = labelCenter;
+      used.push(labelCenter);
       label.style.setProperty('--label-shift', (labelCenter - offset) + 'px');
       const title = group.label.length > 62 ? group.label.slice(0, 59) + '…' : group.label;
       if (label.dataset.title !== title || label.dataset.period !== period) {
