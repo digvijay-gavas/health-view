@@ -97,17 +97,22 @@ export function episodeFor(items, episodes) {
   if (!days.length || !episodes.length) return null;
   const share = episode => days.filter(day => inside(episode, day)).length / days.length;
   // The narrowest episode that holds nearly all of the group; otherwise two that together do.
-  const holding = episodes.filter(episode => share(episode) >= .75).sort((a, b) => spanOf(a) - spanOf(b));
-  if (holding.length) return {title: holding[0].title, episodes: [holding[0]]};
-  const ranked = episodes.filter(episode => share(episode) >= .25).sort((a, b) => share(b) - share(a) || spanOf(a) - spanOf(b));
+  const single = episodes.filter(episode => share(episode) >= .75).sort((a, b) => spanOf(a) - spanOf(b))[0];
+  // A pair of narrower episodes beats one much broader episode (an overview), so zooming in
+  // moves from the overview to the chapters inside it.
+  const ranked = episodes.filter(episode => share(episode) >= .2).sort((a, b) => spanOf(a) - spanOf(b));
+  let pair = null;
   for (const [i, first] of ranked.entries()) {
     for (const second of ranked.slice(i + 1)) {
       if (days.filter(day => inside(first, day) || inside(second, day)).length / days.length < .75) continue;
-      const pair = [first, second].sort((a, b) => a.start.localeCompare(b.start));
-      return {title: pair[0].title + ' → ' + pair[1].title, episodes: pair};
+      const width = Math.max(dayNumber(first.end), dayNumber(second.end)) - Math.min(dayNumber(first.start), dayNumber(second.start));
+      if (!pair || width < pair.width) pair = {width, episodes: [first, second].sort((a, b) => a.start.localeCompare(b.start))};
     }
   }
-  return null;
+  if (pair && (!single || pair.width * 2 < spanOf(single))) {
+    return {title: pair.episodes[0].title + ' → ' + pair.episodes[1].title, episodes: pair.episodes};
+  }
+  return single ? {title: single.title, episodes: [single]} : null;
 }
 
 export function markers(facts, start, end, length, vertical) {

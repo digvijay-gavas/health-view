@@ -136,8 +136,9 @@ export class TimelineView {
       .map(episode => {
         const from = Math.max(start, dayNumber(episode.start)), to = Math.min(end, dayNumber(episode.end) + 1);
         const band = make('span', 'band');
-        band.style.setProperty('--from', ((from - start) / this.span * length + inset) + 'px');
-        band.style.setProperty('--size', Math.max(3, (to - from) / this.span * length) + 'px');
+        // A 1 px gap at each end keeps back-to-back episodes visibly separate.
+        band.style.setProperty('--from', ((from - start) / this.span * length + inset + 1) + 'px');
+        band.style.setProperty('--size', Math.max(3, (to - from) / this.span * length - 2) + 'px');
         return band;
       });
     document.getElementById('bands').replaceChildren(...bands);
@@ -184,7 +185,8 @@ export class TimelineView {
       if (label.hidden) continue;
       used.push(labelCenter);
       label.style.setProperty('--label-shift', (labelCenter - offset) + 'px');
-      const title = group.label.length > 62 ? group.label.slice(0, 59) + '…' : group.label;
+      const cut = group.label.lastIndexOf(' ', 70);
+      const title = group.label.length > 72 ? group.label.slice(0, cut > 40 ? cut : 69).replace(/[\s,;:.→-]+$/, '') + '…' : group.label;
       if (label.dataset.title !== title || label.dataset.period !== period) {
         label.replaceChildren(document.createTextNode(title), make('small', '', period));
         label.dataset.title = title;

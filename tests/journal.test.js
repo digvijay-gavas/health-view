@@ -205,3 +205,13 @@ test('groups inside a written episode take its title; episodes are never markers
   assert.equal(episodeFor(events, [found, treated]).title, 'Example deficiency found → Example treatment course');
   assert.equal(episodeFor([at('2026-08-01', 'symptom', 'Later')], [found, treated]), null);
 });
+
+test('two narrow episodes describe a group better than a much broader overview', () => {
+  const at = (start, type, title, end = start) => ({factId: start + title, type, title, start, end, precision: start === end ? 'day' : 'range', measurements: []});
+  const overview = at('2026-01-01', 'episode', 'Whole example story', '2026-06-30');
+  const a = at('2026-03-01', 'episode', 'Example chapter A', '2026-03-05');
+  const b = at('2026-03-06', 'episode', 'Example chapter B', '2026-03-10');
+  const items = [at('2026-03-02', 'symptom', 'One'), at('2026-03-04', 'symptom', 'Two'), at('2026-03-08', 'test', 'Three')];
+  assert.equal(episodeFor(items, [overview, a, b]).title, 'Example chapter A → Example chapter B');
+  assert.equal(episodeFor([...items, at('2026-05-01', 'test', 'Far'), at('2026-05-02', 'test', 'Farther')], [overview, a, b]).title, 'Whole example story');
+});

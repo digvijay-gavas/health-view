@@ -142,7 +142,7 @@ button:disabled { opacity: .55; cursor: wait; }
   .tick { top: var(--offset); left: auto; right: calc(100% - var(--cross) + .7rem); transform: translateY(-50%); width: max-content; max-width: calc(var(--cross) - 1rem); white-space: normal; text-align: right; line-height: 1.15; }
   .tick::before { top: 50%; bottom: auto; left: calc(100% + .43rem); height: 1px; width: .5rem; }
   .marker { top: var(--offset); left: var(--cross); }
-  .band { top: var(--from); height: var(--size); left: calc(var(--cross) - 9px); width: 5px; }
+  #bands .band { top: var(--from); height: var(--size); left: calc(var(--cross) - 9px); width: 5px; }
   .marker-label { bottom: auto; top: 50%; left: calc(100% + .26rem); transform: translateY(-50%); width: clamp(7rem, 48vw, 13rem); text-align: left; }
   #empty { inset: 40% .5rem auto calc(var(--cross) + 1.5rem); text-align: left; }
 }
