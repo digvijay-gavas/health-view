@@ -41,26 +41,31 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
         }}};
       `,
     }));
+    let driveRequests = 0;
+    let fileId = 0;
+    await page.route('https://www.googleapis.com/**', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const headers = {'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type'};
+      if (request.method() === 'OPTIONS') return route.fulfill({status: 204, headers});
+      assert.equal(request.headers().authorization, 'Bearer fake-token');
+      driveRequests++;
+      let response;
+      if (url.pathname.endsWith('/generateIds')) {
+        response = {ids: ['fixture-' + ++fileId]};
+      } else if (request.method() === 'POST') {
+        const metadata = JSON.parse(request.postData().split('\r\n')[3]);
+        response = {id: metadata.id};
+      } else {
+        const query = url.searchParams.get('q');
+        response = {files: query.includes("name = 'health-data'") ? [{id: 'fixture', name: 'health-data'}] : []};
+      }
+      return route.fulfill({json: response, headers});
+    });
     await page.route('http://127.0.0.1:5187/**', async route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/src/oauth-config.js') return route.fulfill({
         contentType: 'text/javascript', body: 'export const oauthConfig = ' + JSON.stringify(config),
-      });
-      if (path === '/src/journal-drive.js') return route.fulfill({
-        contentType: 'text/javascript',
-        body: `
-          const remote = new Map();
-          export const scope = 'fake';
-          export class JournalDrive {
-            folderId = 'fixture';
-            constructor(token) { if (token !== 'fake-token') throw Error('wrong token'); }
-            async sync(pending) {
-              for (const [id, operation] of pending) remote.set(id, operation);
-              return new Map(remote);
-            }
-            clear() {}
-          }
-        `,
       });
       if (path !== '/' && !/^\/src\/[a-z-]+\.(js|css)$/.test(path)) return route.fulfill({status: 404, body: 'Not found'});
       const file = resolve(path === '/' ? 'index.html' : path.slice(1));
@@ -88,7 +93,8 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
     await page.getByText('Google sign-in could not open or was closed.').waitFor();
     assert.equal(await timeline.isVisible(), false);
     await signIn.click();
-    await timeline.waitFor();
+    await timeline.waitFor({timeout: 10_000});
+    assert.ok(driveRequests >= 2, 'the browser reached Drive and loaded the timeline');
 
     const menu = page.locator('#app-menu > summary');
     await menu.click();

@@ -12,7 +12,7 @@ const driveId = /^[A-Za-z0-9_-]+$/;
 export const scope = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata';
 
 export class JournalDrive {
-  constructor(token, pin, fetcher = fetch) {
+  constructor(token, pin, fetcher = globalThis.fetch.bind(globalThis)) {
     this.token = token;
     this.pin = pin;
     this.fetcher = fetcher;
