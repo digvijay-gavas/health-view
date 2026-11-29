@@ -66,6 +66,27 @@ If you saved changes with the earlier passphrase-based version, export its
 journal and import that JSON into this version to move your data to the new
 folder.
 
+## PC publisher
+
+Run the publisher on the PC holding your private Markdown history.
+
+```powershell
+npm run publish -- "C:\private\medical_history.md" --dry-run
+npm run publish -- "C:\private\medical_history.md" --client "C:\private\google-desktop-client.json"
+```
+
+Use a Desktop OAuth client from the same Google Cloud project as the Health
+View web client. Open the local setup URL printed by the publisher, enter your
+Market View PIN there, and choose your Health View Google account. This grants
+the PC publisher separate Google authorization. The publisher uses the same
+Drive adapter and encryption as the timeline, skips existing journal changes,
+and reads the uploaded encrypted changes back to verify the result.
+
+On Windows, the setup page can remember the publisher for later commands
+without `--client`. The saved PIN and refresh credentials are encrypted using
+Windows DPAPI for the current Windows user outside the repository. The dry run
+works without Google authorization and prints only counts.
+
 ## Report and photo extraction
 
 Report extraction is opt-in on the loopback server. Install Claude Code, configure

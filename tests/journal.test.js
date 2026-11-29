@@ -4,6 +4,7 @@ import {dateWindow, deltaSince, importedOperations, journal, materialize, readJo
 import {dayNumber, describeGroup, markers} from '../src/timeline.js';
 import {unlockClientId} from '../src/vault.js';
 import {JournalDrive} from '../src/journal-drive.js';
+import {publishJournal} from '../scripts/publish.mjs';
 import {parseMarkdown} from '../src/model.js';
 
 const source = [
@@ -133,12 +134,13 @@ test('Market View PIN unlocks its OAuth ID and Drive creates and reuses an encry
   await client.sync(new Map());
   assert.equal(folders.size, 1);
   assert.equal(appFiles.size, 0);
-  await client.sync(local);
+  assert.deepEqual(await publishJournal(client, operations), {verified: operations.length, added: operations.length});
   assert.equal(appFiles.size, 1);
   assert.equal(journalFiles.size, 1);
   const another = new JournalDrive('fake-token', pin, fetcher);
   assert.deepEqual([...await another.sync(local)].map(([id]) => id), operations.map(op => op.id));
   assert.equal(another.folderId, client.folderId);
+  assert.deepEqual(await publishJournal(another, operations), {verified: operations.length, added: 0});
   assert.equal(folders.size, 1);
   assert.equal(appFiles.size, 1);
   assert.equal(journalFiles.size, 1);
