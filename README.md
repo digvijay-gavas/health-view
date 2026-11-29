@@ -1,63 +1,87 @@
 # Health View
 
-A private health timeline with a static frontend and a Google Drive folder as its
-store. Landscape screens use a horizontal timeline; portrait screens use a vertical
-timeline. Month, week and day zoom levels group facts into progressively smaller
-periods. Search, event-type filters, source details and laboratory trends run in
-the browser. Prescriptions are distinguished from confirmed use; approximate and
-unknown dates remain visibly uncertain.
+A personal health journal on a single proportional timeline. It runs horizontally
+in landscape and vertically in portrait. Drag or scroll to move through time.
+Pinch, Control-scroll, or use the slider to zoom continuously. Dots that would
+overlap become clusters with category names and counts. Select a cluster to see
+each fact or zoom to its dates.
 
 ## Run locally
 
-Requires Node 22 or later. Run `npm install`, `npm run build`, then `npm run dev`.
-Open http://127.0.0.1:5187/ and import a Markdown record or prepared JSON snapshot.
-The default page contains no personal records. The demo is fictional.
-
-For an authenticated loopback preview of an existing private Markdown file:
+Requires Node 22 or later.
 
 ```powershell
-npm run dev -- --history "C:\private\medical_history.md"
+npm ci
+npm run build
+npm run dev
 ```
 
-The preview key is written outside Git in `%LOCALAPPDATA%\HealthView\preview-instance.json`.
-Open the URL with `#<key>` once; the frontend removes the fragment immediately and
-keeps it in memory. An unkeyed browser cannot read the private preview endpoint.
+Open http://127.0.0.1:5187/. Use **Add fact** for weight, exercise, doses taken,
+prescriptions, meals (including missed meals), fasts, tests, symptoms, and other
+notes. The journal keeps dated facts, approximate date windows, and undated
+facts. A prescription and a reported dose are separate categories.
 
-## Drive store and PC worker
+## Import and export
 
-Use a private/shared **health-data** folder. Share that folder only with the people
-who should read these records. Do not publish records through GitHub Pages.
+Import legacy Health View snapshots, Markdown histories, plain text, or an
+exported journal. For simple dated facts, use one line per fact.
 
-The browser's Sources & connection dialog accepts a Google OAuth **Web** client ID
-and folder link. Enable Drive API, configure consent/test users, and authorize the
-exact frontend origin in Google Cloud. Google Identity Services requests read-only
-Drive access. Access tokens and medical records stay in memory, not localStorage,
-sessionStorage or IndexedDB. Refresh reuses unchanged file revisions in this tab.
-Reconnect after a reload or token expiry.
+```markdown
+- 2026-11-12 | weight | 72.4 kg
+- 2026-11-13 | dose taken | Example tablet | With breakfast
+- 2026-11-14 | meal | Missed lunch
+- 2026-11-14 .. 2026-11-15 | fast | Overnight fast
+```
 
-The viewer reads `health-timeline.json` from the selected folder, or Markdown files
-if no prepared snapshot exists. A prepared snapshot takes precedence to avoid
-counting derived events twice. Preparation time and source text remain available.
+**Visible timeline** exports the facts represented by the current dots and
+clusters. **Selected date range** exports every current fact that overlaps
+the chosen days. **Change history** exports additions, edits, and deletions,
+optionally limited by change time and event date range. Exports are readable
+JSON and can be imported again. Without Drive, changes stay in the current
+browser session unless exported.
 
-The PC does deterministic parsing, validation and source fingerprinting:
+The legacy `npm run ingest` command can still prepare a local version-1
+snapshot. Use `npm run dev -- --history "C:\private\history.md"` to enable the
+keyed preview of a private Markdown source. The preview key stays in the private
+runtime directory and is passed to the browser in the URL fragment as before.
+
+## Google Drive
+
+1. In the **Google Drive** dialog, choose Market View's `src/config.js` or a JSON
+   file containing its encrypted OAuth configuration. Enter the same Market View
+   PIN to unlock the same web OAuth client ID.
+2. Choose a separate journal passphrase of at least 12 characters. Use the same
+   journal passphrase on each device.
+3. Sign in to the Google account where you want the journal. Enable Drive API and
+   register the exact Health View origin with the OAuth client in Google Cloud.
+
+Health View requests a fresh `drive.appdata` token. Journal files use a
+Health View prefix in the signed-in account's private Drive application-data
+space. The browser encrypts new changes with AES-256-GCM and a
+PBKDF2-SHA-256-derived key before uploading. The app downloads and merges change
+files on connect and sync. OAuth tokens, passphrases and unencrypted facts stay
+in browser memory.
+
+## Report and photo extraction
+
+Report extraction is opt-in on the loopback server. Install Claude Code, configure
+the CLI account permitted to process the data, and start the server with
+`HEALTH_CLAUDE_EXECUTABLE` set to the absolute path to the native Claude
+executable or its JavaScript entry point.
 
 ```powershell
-npm run ingest -- --input "C:\private\history.md" --out "G:\My Drive\health-data"
-npm run ingest -- --input "C:\private\history.md" --out "G:\My Drive\health-data" --watch
+$env:HEALTH_CLAUDE_EXECUTABLE = 'C:\path\to\claude.exe'
+npm run dev
 ```
 
-Use your actual private or Drive Desktop synced directory. The watcher checks once
-a minute and writes atomically only when the source changes. Google Drive Desktop
-handles cloud upload; this worker needs no OAuth tokens. Browser-side file import
-and snapshot export also work entirely offline after loading the app.
+In **Import**, enter a description, add a PDF/JPEG/PNG/WebP file under 8 MB, or
+do both. **Send for extraction** submits the chosen material to Claude. Review
+the dates, values and statuses before checking the facts you want to add.
+Extraction returns transcribed facts for review. The source file stays out of the
+journal and Google Drive sync.
 
-This version supports Markdown history and prepared JSON. OCR/PDF extraction,
-automatic clinical interpretation and prescription management are not implemented.
-Source text is displayed as text and is never executed as instructions or HTML.
+## Verification
 
-## Validation
-
-`npm test` verifies source dates, unknown adherence, lab bounds, filtering, grouping,
-Drive revisions and private output boundaries. `npm run build` copies only the
-explicit public asset allowlist. Do not place real records in source/test fixtures.
-
+Run `npm test` for function and service tests. Set `HEALTH_BROWSER_TESTS=1`
+to also run the Playwright browser test. `npm run build` packages only public
+app assets.

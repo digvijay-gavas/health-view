@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {dateWindow, deltaSince, importedOperations, journal, materialize, readJournal, upsert} from '../src/journal.js';
+import {dayNumber, describeGroup, markers} from '../src/timeline.js';
+import {JournalCrypto, readOAuthConfig, unlockClientId} from '../src/vault.js';
+import {JournalDrive} from '../src/journal-drive.js';
+import {parseMarkdown} from '../src/model.js';
+
+const source = [
+  '- 2026-11-01 | weight | 72.4 kg',
+  '- 2026-11-02 | dose taken | Example tablet',
+  '- 2026-11-04 | prescription | Example tablet',
+  '- 2026-11-10 | exercise | Jog | Twenty minutes',
+  '- 2026-11-10 | meal | Missed lunch',
+  '- 2026-11-10 .. 2026-11-11 | fast | Overnight fast',
+].join('\n');
+
+test('imported facts deduplicate and preserve measurement, date ranges and treatment status', async () => {
+  const options = {name: 'synthetic.md', text: true};
+  const first = await importedOperations(source, options);
+  const second = await importedOperations(source, options);
+  assert.deepEqual(first.map(op => op.id), second.map(op => op.id));
+  const facts = materialize(first);
+  assert.equal(facts.find(f => f.type === 'weight').measurements[0].value, 72.4);
+  assert.equal(facts.find(f => f.type === 'dose').status, 'Use reported');
+  assert.equal(facts.find(f => f.type === 'prescription').status, 'Prescribed · use unconfirmed');
+  assert.equal(facts.find(f => f.type === 'fast').precision, 'range');
+  await assert.rejects(importedOperations('- 2026-02-30 | note | Invalid', options), /invalid/i);
+});
+
+test('nearby facts form named clusters using one continuous scale and separate when spacing permits', async () => {
+  const facts = materialize(await importedOperations(source, {text: true}));
+  const zoomIn = markers(facts, dayNumber('2026-11-01'), dayNumber('2026-11-12'), 650, false);
+  assert.ok(zoomIn.some(group => group.label === 'Example tablet' && group.type === 'prescription'));
+  assert.ok(zoomIn.some(group => group.items.some(f => f.type === 'meal') && group.items.length > 1));
+  const zoomOut = markers(facts, dayNumber('2026-10-01'), dayNumber('2026-12-12'), 460, true);
+  assert.ok(zoomOut.length < zoomIn.length);
+  assert.equal(zoomOut.flatMap(group => group.items).length, facts.length);
+  const medication = describeGroup(facts.filter(f => f.type === 'dose' || f.type === 'prescription'));
+  assert.equal(medication.label, 'Medication');
+  assert.match(medication.counts, /1 dose taken/);
+  assert.match(medication.counts, /1 prescription/);
+});
+
+test('delta includes moves out of a selected range and deletions, and round-trips', async () => {
+  const [original] = await importedOperations(source, {text: true});
+  const first = {...original, changedAt: '2026-11-02T00:00:00.000Z'};
+  const old = materialize([first])[0];
+  const updated = upsert({...old, ...dateWindow('2026-11-05')}, old, new Date('2026-11-03'));
+  const deletion = {id: 'delete-sample', factId: old.factId, previous: dateWindow('2026-11-05'),
+    changedAt: '2026-11-04T00:00:00.000Z', fact: null};
+  const delta = deltaSince([first, updated, deletion], first.changedAt, '2026-11-01', '2026-11-01');
+  assert.deepEqual(delta.map(op => op.id), [updated.id]);
+  const roundTrip = readJournal(journal([first, updated, deletion]));
+  assert.equal(materialize(roundTrip).length, 0);
+  assert.equal(materialize(roundTrip.slice(0, 2))[0].start, '2026-11-05');
+});
+
+test('Market View config unlocks with its PIN and Drive stores an isolated encrypted delta', async () => {
+  const pin = '110234';
+  const encoder = new TextEncoder();
+  const b64 = value => Buffer.from(value).toString('base64');
+  const salt = new Uint8Array(16);
+  const iv = new Uint8Array(12);
+  const material = await crypto.subtle.importKey('raw', encoder.encode(pin), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000},
+    material, {name: 'AES-GCM', length: 256}, false, ['encrypt']);
+  const clientId = 'example.apps.googleusercontent.com';
+  const ciphertext = b64(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, encoder.encode(clientId)));
+  const config = {version: 1, iterations: 600000, salt: b64(salt), iv: b64(iv), ciphertext};
+  const literal = 'export const oauthConfig=Object.freeze(' + JSON.stringify(config, null, 2) + ');';
+  assert.equal(await unlockClientId(readOAuthConfig(literal), pin), clientId);
+  await assert.rejects(unlockClientId(config, '0000'), /PIN/);
+
+  const appFiles = new Map();
+  let writes = 0;
+  const fetcher = async (url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer fake-token');
+    if (options.method === 'POST') {
+      writes++;
+      assert.equal(url.hostname, 'www.googleapis.com');
+      assert.equal(url.searchParams.get('uploadType'), 'multipart');
+      assert.doesNotMatch(options.body, /72\.4 kg|Example tablet/);
+      const sections = options.body.split('\r\n');
+      const metadata = JSON.parse(sections[3]);
+      assert.deepEqual(metadata.parents, ['appDataFolder']);
+      appFiles.set(metadata.id, {metadata, envelope: JSON.parse(sections[7])});
+      return Response.json({id: metadata.id});
+    }
+    if (url.pathname.endsWith('/generateIds')) {
+      assert.equal(url.searchParams.get('space'), 'appDataFolder');
+      return Response.json({ids: ['id-' + (writes + 1)]});
+    }
+    if (url.searchParams.get('alt') === 'media') return Response.json(appFiles.get(url.pathname.split('/').at(-1)).envelope);
+    assert.equal(url.searchParams.get('spaces'), 'appDataFolder');
+    return Response.json({files: [{id: 'other-app', name: 'market-private.json'}, ...[...appFiles.values()].map(file => file.metadata)]});
+  };
+  const passphrase = 'Synthetic health test passphrase';
+  const client = new JournalDrive('fake-token', new JournalCrypto(passphrase), fetcher);
+  const operations = await importedOperations(source, {text: true});
+  const local = new Map(operations.map(op => [op.id, op]));
+  assert.equal((await client.sync(local)).size, 0);
+  assert.equal(writes, 1);
+  const another = new JournalDrive('fake-token', new JournalCrypto(passphrase), fetcher);
+  assert.deepEqual([...await another.sync(local)].map(([id]) => id), operations.map(op => op.id));
+  assert.equal(writes, 1);
+  const wrong = new JournalDrive('fake-token', new JournalCrypto('Wrong synthetic passphrase'), fetcher);
+  await assert.rejects(wrong.sync(local), /decrypt/);
+  assert.equal(writes, 1);
+});
+
+test('legacy version-1 snapshots migrate without dropping approximate or undated facts', async () => {
+  const markdown = '# Example\n**Compiled 29 November 2026**\n## October\n- Symptom detail\n## Background\n- Undated context';
+  const snapshot = parseMarkdown(markdown, {name: 'legacy.md'});
+  const facts = materialize(await importedOperations(snapshot));
+  assert.deepEqual(facts.map(fact => fact.precision), ['approximate', 'undated']);
+  assert.equal(facts[0].source, 'legacy.md');
+});

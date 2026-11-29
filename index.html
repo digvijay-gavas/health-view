@@ -1,15 +1,143 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Health View · A clearer picture</title><link rel="stylesheet" href="./src/style.css"><script type="module" src="./src/app.js"></script></head><body>
-<header class="app-header"><a class="brand" href="./"><span class="brand-mark">h<span>+</span></span>health<span class="brand-light">view</span></a><div class="header-right"><span class="private-indicator">● &nbsp; Your private health journal</span><button id="sources-open" class="button quiet">Sources & connection <span>↗</span></button></div></header>
-<main><section class="intro"><div><p class="eyebrow">THE BIG PICTURE, ONE MOMENT AT A TIME</p><h1>Your health has a story.</h1><p class="intro-copy">See how symptoms, tests and treatments connect across time.</p></div><div class="intro-actions"><label class="button primary" for="import">＋ Import a record</label><input id="import" type="file" accept=".md,.json,text/markdown,application/json" hidden><button id="demo" class="button quiet">Explore a demo</button></div></section>
-<div class="source-bar"><span id="source-label">No record loaded · Import Markdown or a timeline snapshot</span><div><button id="refresh" class="text-button" hidden>↻ Refresh</button><button id="export" class="text-button" disabled>Export snapshot ↓</button><button id="clear" class="text-button" disabled>Clear</button></div></div><p id="notice" class="notice" role="status" aria-live="polite"></p>
-<section class="summary" aria-label="Record summary"><div><span class="summary-label">TIMELINE</span><strong id="summary-range">Your story starts here</strong><small id="summary-span">Import a record to begin</small></div><div><span class="summary-label">RECORDED EVENTS</span><strong id="summary-events">—</strong><small>Facts with their original context</small></div><div><span class="summary-label">LAB OBSERVATIONS</span><strong id="summary-labs">—</strong><small>Measurements, not interpretations</small></div><div><span class="summary-label">DATE CONFIDENCE</span><strong id="summary-dates">—</strong><small id="summary-undated">Unknown dates remain undated</small></div></section>
-<section class="timeline-section"><div class="section-title"><div><p class="eyebrow">FOLLOW THE THREAD</p><h2>Health timeline <span id="event-count"></span></h2></div><div class="timeline-tools"><button id="fit" class="button quiet">Fit story</button><div class="zoom-control"><button id="zoom-out" aria-label="Zoom out">−</button><input id="zoom" type="range" min="0" max="2" step="1" value="1" aria-label="Timeline zoom"><button id="zoom-in" aria-label="Zoom in">＋</button></div><span id="zoom-label">Weeks</span></div></div>
-<div class="filters"><div class="filter-pills" role="group" aria-label="Event types"><button data-type="all" class="active">All events</button><button data-type="symptom">Symptoms</button><button data-type="test">Tests</button><button data-type="treatment">Treatments</button><button data-type="consultation">Consultations</button><button data-type="followup">Follow-up</button></div><label class="search"><span>⌕</span><input id="search" type="search" placeholder="Find a fact, medicine or test…" aria-label="Search records"></label></div>
-<div class="timeline-layout"><div class="timeline-wrap"><p class="axis-hint" id="axis-hint">Scroll across to travel through time · Zoom out for milestones</p><div id="timeline" class="timeline" tabindex="0" aria-label="Interactive health timeline"></div><div id="timeline-empty" class="empty"><span class="empty-symbol">＋</span><h3>A little context goes a long way.</h3><p>Import your medical history to place the important moments on a timeline.</p><p class="hint">Records are processed on your device.</p></div><details id="undated" class="undated" hidden><summary id="undated-label">Undated context</summary><div id="undated-events"></div></details></div>
-<aside class="insight-panel"><p class="eyebrow">A CLOSER LOOK</p><h3 id="insight-title">Every point has a source.</h3><p id="insight-copy">Select an event to read the full record, including what is known and what remains unconfirmed.</p><div class="insight-divider"></div><span class="legend"><i class="dot symptom"></i> Symptoms & reported changes</span><span class="legend"><i class="dot test"></i> Tests & measurements</span><span class="legend"><i class="dot treatment"></i> Prescriptions & treatments</span><span class="legend"><i class="dot consultation"></i> Consultations</span><p class="hint">Approximate dates use a dashed outline. A prescription does not confirm that a medicine was taken.</p><button id="view-source" class="text-button" disabled>Read original record ↗</button></aside></div></section>
-<section id="lab-section" class="lab-section" hidden><div class="section-title"><div><p class="eyebrow">THE NUMBERS OVER TIME</p><h2>Laboratory trends</h2></div><label>Measurement <select id="lab-select" aria-label="Laboratory measurement"></select></label></div><div class="lab-layout"><div id="lab-chart"></div><div><p class="hint">Values are transcribed from the imported record. Missing measurements stay missing. Reference ranges and clinical interpretations are not inferred.</p><div id="lab-table"></div></div></div></section>
-<footer><span>healthview · A journal, with perspective.</span><span id="privacy-copy">No medical records or access tokens are saved in browser storage.</span></footer></main>
-<dialog id="event-dialog"><div class="dialog-head"><p id="event-kicker" class="eyebrow"></p><button class="close" data-close="event-dialog" aria-label="Close event details">×</button></div><h2 id="event-title"></h2><div id="event-meta" class="event-meta"></div><div id="event-body" class="record-prose"></div><div id="event-labs"></div><p id="event-source" class="hint"></p><div class="dialog-actions"><button id="previous-event" class="button quiet">← Previous</button><button id="next-event" class="button quiet">Next →</button></div></dialog>
-<dialog id="sources-dialog"><div class="dialog-head"><p class="eyebrow">YOUR DATA, YOUR FOLDER</p><button class="close" data-close="sources-dialog" aria-label="Close sources">×</button></div><h2>Sources & connection</h2><p>Import a Markdown history or a Health View JSON snapshot. Parsing and timeline calculations happen here on your device.</p><h3>Google Drive</h3><p class="hint">Connect an account with access to your shared health-data folder. Drive access is read-only; the PC worker can prepare snapshots in a Drive Desktop synced folder.</p><form id="drive-form"><label for="client-id">Google OAuth web client ID</label><input id="client-id" placeholder="…apps.googleusercontent.com" autocomplete="off" required><label for="folder-id">Health-data folder link or ID</label><input id="folder-id" placeholder="https://drive.google.com/drive/folders/…" autocomplete="off" required><button class="button primary" type="submit" id="connect-drive">Connect Google Drive</button><button class="button quiet" type="button" id="disconnect-drive" hidden>Disconnect</button></form><p id="drive-status" role="status"></p><details><summary>Set up the PC worker</summary><p>The PC worker imports records, fingerprints inputs, and produces a reusable snapshot. Point its output at a private Google Drive Desktop folder to sync it to the family store.</p><code>npm run ingest -- --input PRIVATE_HISTORY.md --out PRIVATE_HEALTH_DATA</code><p class="hint">Keep source records and output outside the repository. Authorize this app’s exact web origin in your Google Cloud OAuth client.</p></details></dialog>
-<dialog id="source-dialog"><div class="dialog-head"><p class="eyebrow">ORIGINAL SOURCE</p><button class="close" data-close="source-dialog" aria-label="Close original source">×</button></div><h2 id="source-title">Imported history</h2><pre id="source-text"></pre></dialog>
-</body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Health View</title>
+  <link rel="stylesheet" href="./src/style.css">
+  <script type="module" src="./src/app.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="./"><span aria-hidden="true">+</span> Health View</a>
+    <button type="button" id="connection-open">Google Drive</button>
+  </header>
+  <main>
+    <section aria-labelledby="timeline-title">
+      <div class="section-head">
+        <h1 id="timeline-title">Health timeline</h1>
+        <div class="actions">
+          <button type="button" id="import-open">Import</button>
+          <button type="button" id="export-open">Export</button>
+          <button type="button" id="add" class="primary">+ Add fact</button>
+        </div>
+      </div>
+      <div class="timeline-controls">
+        <div class="actions" aria-label="Pan">
+          <button type="button" id="earlier" aria-label="Earlier dates">‹</button>
+          <button type="button" id="later" aria-label="Later dates">›</button>
+          <button type="button" id="fit">Fit all</button>
+          <button type="button" id="today">Today</button>
+        </div>
+        <label class="zoom-control" for="zoom">Zoom
+          <input id="zoom" type="range" min="0" max="1000" step="1" aria-describedby="zoom-help">
+        </label>
+        <output id="viewport"></output>
+      </div>
+      <p id="zoom-help" class="sr-only">Drag or scroll to pan. Pinch or Control plus scroll to zoom. Use plus or minus when the timeline has focus.</p>
+      <div id="timeline" tabindex="0" role="group" aria-label="Timeline" aria-describedby="zoom-help">
+        <div id="axis" aria-hidden="true"></div>
+        <div id="ticks" aria-hidden="true"></div>
+        <div id="markers"></div>
+        <p id="empty">Add a fact or import a record to start your timeline.</p>
+      </div>
+      <div class="timeline-footer">
+        <button type="button" id="undated" hidden></button>
+        <p id="notice" role="status"></p>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="fact-dialog" aria-labelledby="fact-heading">
+    <div class="dialog-head"><h2 id="fact-heading">Add a fact</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <form id="fact-form">
+      <label>Category<select name="type" id="fact-type"></select></label>
+      <label>Title<input name="title" required maxlength="240" placeholder="Morning jog, weight, or a missed meal"></label>
+      <div class="fields">
+        <label>Date<input name="start" type="date"></label>
+        <label>End date (optional)<input name="end" type="date"></label>
+      </div>
+      <label class="check"><input name="approximate" type="checkbox"> Approximate date</label>
+      <div id="measurement-fields" class="fields" hidden>
+        <label><span id="measurement-label">Value</span><input name="value" type="number" step="any"></label>
+        <label>Unit<input name="unit" maxlength="100"></label>
+      </div>
+      <label>Notes<textarea name="body" rows="4" maxlength="100000"></textarea></label>
+      <p class="form-status" role="status"></p>
+      <div class="actions">
+        <button type="submit" class="primary">Save fact</button>
+        <button id="delete-fact" type="button" hidden>Delete fact</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="details-dialog" aria-labelledby="details-heading">
+    <div class="dialog-head"><h2 id="details-heading"></h2><button type="button" data-close aria-label="Close">×</button></div>
+    <p id="details-period" class="muted"></p>
+    <div id="group-facts"></div>
+    <button id="zoom-group" type="button" hidden>Zoom to these facts</button>
+    <article id="fact-details" hidden>
+      <h3 id="detail-title"></h3>
+      <p id="detail-status" class="muted"></p>
+      <p id="detail-body" class="prose"></p>
+      <dl id="detail-measurements"></dl>
+      <p id="detail-source" class="muted"></p>
+      <button id="edit-fact" type="button">Edit fact</button>
+    </article>
+  </dialog>
+
+  <dialog id="import-dialog" aria-labelledby="import-heading">
+    <div class="dialog-head"><h2 id="import-heading">Import</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <form id="import-form">
+      <label>Markdown, text or Health View JSON<input id="import" type="file" required accept=".md,.txt,.json,text/plain,text/markdown,application/json"></label>
+      <button type="submit" class="primary">Import file</button>
+    </form>
+    <form id="extract-form">
+      <h3>Extract from a report or photo</h3>
+      <label>Description<textarea name="description" rows="3" maxlength="12000"></textarea></label>
+      <label>Report or photo (optional)<input name="attachment" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></label>
+      <p class="muted">This sends the description and attachment to the configured Claude service. Review the extracted facts before adding them.</p>
+      <button type="submit">Send for extraction</button>
+      <button type="button" id="add-extracted" hidden>Add checked facts</button>
+      <div id="extraction-results"></div>
+    </form>
+    <p id="import-status" role="status"></p>
+  </dialog>
+
+  <dialog id="export-dialog" aria-labelledby="export-heading">
+    <div class="dialog-head"><h2 id="export-heading">Export</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <form id="export-form">
+      <label>Include<select name="mode" id="export-mode">
+        <option value="visible">Visible timeline</option>
+        <option value="range">Selected date range</option>
+        <option value="delta">Change history (delta)</option>
+      </select></label>
+      <div class="fields" id="export-range" hidden>
+        <label>From<input name="from" type="date"></label>
+        <label>Through<input name="to" type="date"></label>
+      </div>
+      <label id="export-since" hidden>Changes since (optional)<input name="since" type="datetime-local"></label>
+      <p id="export-copy" class="muted"></p>
+      <button type="submit" class="primary">Download JSON</button>
+      <p class="form-status" role="status"></p>
+    </form>
+  </dialog>
+
+  <dialog id="connection-dialog" aria-labelledby="connection-heading">
+    <div class="dialog-head"><h2 id="connection-heading">Google Drive</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <form id="connection-form">
+      <p class="muted">Use Market View’s encrypted configuration and PIN to connect. Choose a separate passphrase for the health journal and use it on each device.</p>
+      <label>Market View configuration<input name="config" type="file" accept=".js,.json" required></label>
+      <label>Market View PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,12}" autocomplete="off" required></label>
+      <label>Journal passphrase<input name="passphrase" type="password" minlength="12" maxlength="1024" autocomplete="off" required></label>
+      <button type="submit" class="primary">Connect and sync</button>
+    </form>
+    <div id="drive-actions" class="actions" hidden>
+      <button type="button" id="sync">Sync now</button>
+      <button type="button" id="disconnect">Disconnect</button>
+    </div>
+    <p id="connection-status" role="status"></p>
+  </dialog>
+</body>
+</html>

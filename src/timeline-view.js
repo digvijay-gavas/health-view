@@ -1,0 +1,267 @@
+import {dateFromDay, dayNumber, markers, relativeLabel, today} from './timeline.js';
+
+const inset = 22;
+const dateRange = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'});
+const minSpan = 1;
+const maxSpan = 54_750;
+const ratio = maxSpan / minSpan;
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const spanAt = value => maxSpan / Math.pow(ratio, value / 1000);
+const tickSteps = [1, 2, 3, 7, 14, 21, 30, 60, 90, 180, 365, 730, 1825, 3650, 7300, 18250];
+const make = (tag, className, text) => {
+  const element = document.createElement(tag);
+  element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+};
+
+export class TimelineView {
+  constructor({stage, slider, output, onGroup}) {
+    this.stage = stage;
+    this.slider = slider;
+    this.output = output;
+    this.onGroup = onGroup;
+    this.orientation = matchMedia('(orientation: portrait)');
+    this.reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    this.center = today() - 27;
+    this.span = 60;
+    this.facts = [];
+    this.nodes = new Map();
+    this.groups = [];
+    this.pointers = new Map();
+    this.animation = 0;
+    this.bind();
+    new ResizeObserver(() => this.draw()).observe(stage);
+    this.orientation.addEventListener('change', () => this.draw());
+    this.draw();
+  }
+
+  get bounds() {
+    return [this.center - this.span / 2, this.center + this.span / 2];
+  }
+
+  get vertical() { return this.orientation.matches; }
+  get length() { return Math.max(1, (this.vertical ? this.stage.clientHeight : this.stage.clientWidth) - inset * 2); }
+
+  setFacts(facts, fit = false) {
+    this.facts = facts;
+    if (fit) this.fit(false);
+    else this.draw();
+  }
+
+  fit(animate = true) {
+    const dated = this.facts.filter(fact => fact.start);
+    if (!dated.length) return this.move(today() - 27, 60, animate);
+    const from = Math.min(...dated.map(fact => dayNumber(fact.start)));
+    const to = Math.max(...dated.map(fact => dayNumber(fact.end)));
+    this.move((from + to) / 2, Math.max(7, (to - from + 2) * 1.18), animate);
+  }
+
+  goToday() { this.move(today() - this.span * .4, this.span); }
+
+  pan(direction) { this.move(this.center + this.span * direction, this.span); }
+
+  move(center, span, animate = true) {
+    cancelAnimationFrame(this.animation);
+    const target = clamp(span, minSpan, maxSpan);
+    const goal = clamp(center, dayNumber('0001-01-01') + target / 2, dayNumber('9999-12-31') - target / 2);
+    if (!animate || this.reduced.matches) {
+      this.center = goal;
+      this.span = target;
+      this.draw();
+      return;
+    }
+    const initialCenter = this.center;
+    const initialSpan = this.span;
+    const started = performance.now();
+    const step = time => {
+      const progress = clamp((time - started) / 200, 0, 1);
+      const ease = 1 - Math.pow(1 - progress, 3);
+      this.center = initialCenter + (goal - initialCenter) * ease;
+      this.span = initialSpan * Math.pow(target / initialSpan, ease);
+      this.draw();
+      if (progress < 1) this.animation = requestAnimationFrame(step);
+    };
+    this.animation = requestAnimationFrame(step);
+  }
+
+  zoom(span, fraction = .5, animate = true) {
+    const target = clamp(span, minSpan, maxSpan);
+    const anchor = this.center + (fraction - .5) * this.span;
+    this.move(anchor - (fraction - .5) * target, target, animate);
+  }
+
+  fraction(x, y) {
+    const rect = this.stage.getBoundingClientRect();
+    return clamp(((this.vertical ? y - rect.top : x - rect.left) - inset) / this.length, 0, 1);
+  }
+
+  draw() {
+    const [start, end] = this.bounds;
+    const length = this.length;
+    const vertical = this.vertical;
+    document.body.dataset.orientation = vertical ? 'vertical' : 'horizontal';
+    this.slider.value = Math.round(1000 * Math.log(maxSpan / this.span) / Math.log(ratio));
+    this.output.textContent = dateRange.formatRange(new Date(dateFromDay(start)), new Date(dateFromDay(end)));
+    this.drawTicks(start, end, length);
+    this.groups = markers(this.facts, start, end, length, vertical);
+    this.drawMarkers(length, vertical);
+    const empty = document.getElementById('empty');
+    const hasDated = this.facts.some(fact => fact.start);
+    empty.hidden = this.groups.length > 0;
+    empty.textContent = hasDated ? 'No facts in this part of the timeline.' : 'Add a fact or import a record to start your timeline.';
+  }
+
+  drawTicks(start, end, length) {
+    const wanted = this.span / Math.max(2, Math.floor(length / (this.vertical ? 78 : 142)));
+    const step = tickSteps.find(candidate => candidate >= wanted) ?? tickSteps.at(-1);
+    const base = today();
+    const ticks = [];
+    let previous = '';
+    for (let day = base + Math.ceil((start - base) / step) * step; day <= end; day += step) {
+      const offset = (day - start) / this.span * length + inset;
+      const margin = this.vertical ? 14 : 48;
+      const label = relativeLabel(day, base);
+      if (label === previous || offset < margin || offset > length + inset * 2 - margin) continue;
+      const tick = make('span', 'tick', label);
+      tick.style.setProperty('--offset', offset + 'px');
+      ticks.push(tick);
+      previous = label;
+    }
+    document.getElementById('ticks').replaceChildren(...ticks);
+  }
+
+  drawMarkers(length, vertical) {
+    const retained = new Set();
+    let lastLabel = -Infinity;
+    for (const group of this.groups) {
+      const key = group.items.map(fact => fact.factId).join('|');
+      const offset = group.offset + inset;
+      retained.add(key);
+      let button = this.nodes.get(key);
+      if (!button) {
+        button = make('button', 'marker');
+        button.type = 'button';
+        button.append(make('span', 'marker-dot'), make('span', 'marker-label'));
+        button.addEventListener('click', () => {
+          if (!this.blockClick) this.onGroup(button.group);
+        });
+        this.nodes.set(key, button);
+        document.getElementById('markers').append(button);
+        if (!this.reduced.matches) button.animate([{opacity: .35}, {opacity: 1}], {duration: 100});
+      }
+      const cluster = group.items.length > 1;
+      const period = relativeLabel(group.day);
+      button.classList.toggle('cluster', cluster);
+      button.classList.toggle('approximate', !cluster && group.items[0].precision !== 'day');
+      button.dataset.kind = group.type;
+      button.group = group;
+      button.setAttribute('aria-label', [group.label, group.counts !== group.label ? group.counts : '', period].filter(Boolean).join(' · '));
+      button.style.setProperty('--offset', offset + 'px');
+      button.firstElementChild.textContent = cluster ? String(group.items.length) : '';
+      const label = button.lastElementChild;
+      const labelCenter = vertical ? offset : clamp(offset, 68, length + inset * 2 - 68);
+      label.hidden = labelCenter - lastLabel < (vertical ? 61 : 141) || vertical && (offset < 28 || offset > length + inset * 2 - 28);
+      if (label.hidden) continue;
+      lastLabel = labelCenter;
+      label.style.setProperty('--label-shift', (labelCenter - offset) + 'px');
+      const title = group.label.length > 62 ? group.label.slice(0, 59) + '…' : group.label;
+      if (label.dataset.title !== title || label.dataset.period !== period) {
+        label.replaceChildren(document.createTextNode(title), make('small', '', period));
+        label.dataset.title = title;
+        label.dataset.period = period;
+      }
+    }
+    for (const [key, button] of this.nodes) {
+      if (retained.has(key)) continue;
+      this.nodes.delete(key);
+      button.remove();
+    }
+  }
+
+  bind() {
+    const stage = this.stage;
+    this.slider.addEventListener('input', () => this.zoom(spanAt(Number(this.slider.value)), .5, false));
+    stage.addEventListener('wheel', event => {
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.length : 1;
+      const delta = (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY) * unit;
+      if (event.ctrlKey || event.metaKey) this.zoom(this.span * Math.exp(clamp(delta * .005, -2, 2)),
+        this.fraction(event.clientX, event.clientY), false);
+      else this.move(this.center + delta * this.span / this.length, this.span, false);
+    }, {passive: false});
+    stage.addEventListener('keydown', event => {
+      const earlier = this.vertical ? 'ArrowUp' : 'ArrowLeft';
+      const later = this.vertical ? 'ArrowDown' : 'ArrowRight';
+      if (event.key === earlier || event.key === later) this.pan(event.key === earlier ? -.25 : .25);
+      else if (event.key === '+' || event.key === '=') this.zoom(this.span * .65);
+      else if (event.key === '-') this.zoom(this.span / .65);
+      else return;
+      event.preventDefault();
+    });
+    stage.addEventListener('pointerdown', event => this.pointerDown(event));
+    stage.addEventListener('pointermove', event => this.pointerMove(event));
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      stage.addEventListener(name, event => this.pointerUp(event));
+    }
+    stage.addEventListener('pointerleave', event => {
+      if (!stage.hasPointerCapture(event.pointerId)) this.pointerUp(event);
+    });
+  }
+
+  pointerDown(event) {
+    if (event.button !== 0 || this.pointers.size >= 2) return;
+    cancelAnimationFrame(this.animation);
+    const point = {x: event.clientX, y: event.clientY};
+    this.pointers.set(event.pointerId, point);
+    if (this.pointers.size === 1) {
+      this.blockClick = false;
+      this.drag = {point, center: this.center};
+      if (!event.target.closest('.marker')) this.stage.setPointerCapture(event.pointerId);
+      return;
+    }
+    this.blockClick = true;
+    for (const id of this.pointers.keys()) this.stage.setPointerCapture(id);
+    const {distance, fraction} = this.pinchGeometry();
+    this.pinch = {distance, span: this.span, day: this.center + (fraction - .5) * this.span};
+    this.drag = null;
+  }
+
+  pinchGeometry() {
+    const [first, second] = [...this.pointers.values()];
+    return {
+      distance: Math.max(1, Math.hypot(second.x - first.x, second.y - first.y)),
+      fraction: this.fraction((first.x + second.x) / 2, (first.y + second.y) / 2),
+    };
+  }
+
+  pointerMove(event) {
+    if (!this.pointers.has(event.pointerId)) return;
+    const point = {x: event.clientX, y: event.clientY};
+    this.pointers.set(event.pointerId, point);
+    if (this.pinch && this.pointers.size === 2) {
+      const {distance, fraction} = this.pinchGeometry();
+      const span = clamp(this.pinch.span * this.pinch.distance / distance, minSpan, maxSpan);
+      this.move(this.pinch.day - (fraction - .5) * span, span, false);
+      return;
+    }
+    if (!this.drag) return;
+    const shift = this.vertical ? point.y - this.drag.point.y : point.x - this.drag.point.x;
+    if (!this.blockClick && Math.abs(shift) < 5) return;
+    this.blockClick = true;
+    if (!this.stage.hasPointerCapture(event.pointerId)) this.stage.setPointerCapture(event.pointerId);
+    this.stage.classList.add('dragging');
+    this.move(this.drag.center - shift / this.length * this.span, this.span, false);
+  }
+
+  pointerUp(event) {
+    if (!this.pointers.delete(event.pointerId)) return;
+    this.pinch = null;
+    const [remaining] = this.pointers.values();
+    this.drag = remaining ? {point: remaining, center: this.center} : null;
+    if (!this.pointers.size) {
+      this.stage.classList.remove('dragging');
+      setTimeout(() => { if (!this.pointers.size) this.blockClick = false; }, 0);
+    }
+  }
+}

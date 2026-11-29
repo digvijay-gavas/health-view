@@ -1,56 +1,462 @@
-import {parseMarkdown,validateSnapshot,filteredEvents,timelineBins,labSeries} from './model.js';
-import {HealthDrive,folderId} from './drive.js';
-import {demo} from './demo.js';
-const $=id=>document.getElementById(id),fmt=(d,options={day:'numeric',month:'short',year:'numeric'})=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{...options,timeZone:'UTC'});
-let record=null,sourceLabel='',filter={type:'all',search:''},zoom=1,selected=null,drive=null,driveFolder='',expires=0,previewKey=location.hash.slice(1),preview=false,loadGeneration=0;
-history.replaceState(null,'',location.pathname);const labels={symptom:'Symptom',test:'Test result',treatment:'Treatment',consultation:'Consultation',followup:'Follow-up',context:'Context'};
-const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
-function notice(text,error=false){$('notice').textContent=text;$('notice').classList.toggle('error',error);}
-function accept(doc,label){record=validateSnapshot(doc);sourceLabel=label;resetDetails();filter={type:'all',search:''};$('search').value='';selected=null;render();notice('Record loaded. Select an event to see its source and date confidence.');}
-function render(){
- $('source-label').textContent=sourceLabel||'No record loaded · Import Markdown or a timeline snapshot';for(const id of ['export','clear','view-source'])$(id).disabled=!record;$('refresh').hidden=!(drive||preview);
- const dated=record?.events.filter(e=>e.start).sort((a,b)=>a.start.localeCompare(b.start))||[],events=record?.events||[],undated=events.filter(e=>!e.start);
- $('summary-range').textContent=dated.length?fmt(dated[0].start,{month:'short',year:'numeric'})+' — '+fmt(dated.at(-1).end,{month:'short',year:'numeric'}):'Your story starts here';$('summary-span').textContent=record?record.sources.length+' source record'+(record.sources.length===1?'':'s'):'Import a record to begin';$('summary-events').textContent=record?events.length:'—';$('summary-labs').textContent=record?record.labs.length:'—';$('summary-dates').textContent=record?events.filter(e=>e.precision==='day').length+' exact-date events':'—';$('summary-undated').textContent=record?undated.length+' undated · '+events.filter(e=>['range','approximate'].includes(e.precision)).length+' date windows':'Unknown dates remain undated';
- renderTimeline();renderLabs();
-}
-function eventButton(event){const button=el('button','event-card '+event.type+(event.precision==='approximate'?' approximate':''));button.type='button';button.dataset.event=event.id;const top=el('span','card-top');top.append(el('span','event-type',labels[event.type]),el('span','event-arrow','↗'));button.append(top,el('strong','card-title',event.title),el('span','card-copy',event.body.replace(/\n/g,' ').slice(0,130)),el('span','card-status',event.status+(event.precision!=='day'?' · '+event.dateLabel:'')));button.addEventListener('click',()=>showEvent(event.id));return button;}
-function renderTimeline(){
- const container=$('timeline');container.replaceChildren();for(const b of document.querySelectorAll('[data-type]')){b.classList.toggle('active',b.dataset.type===filter.type);b.setAttribute('aria-pressed',String(b.dataset.type===filter.type));}
- $('zoom').value=zoom;$('zoom-label').textContent=['Months','Weeks','Days'][zoom];$('zoom-out').disabled=zoom===0;$('zoom-in').disabled=zoom===2;
- const events=record?filteredEvents(record,filter):[],bins=timelineBins(events,zoom);$('event-count').textContent=record?events.length+' events':'';
- $('timeline-empty').hidden=Boolean(bins.length);if(record&&!bins.length){$('timeline-empty').querySelector('h3').textContent='No dated events in this view.';$('timeline-empty').querySelector('p').textContent=events.length?'Expand Undated context below, or choose another filter.':'Try a different search or event type.';}
- const world=el('div','timeline-world');for(const bin of bins){const column=el('section','time-bin');const heading=el('div','bin-date');heading.append(el('span','axis-dot'),el('time','',(zoom===1?'Week of ':'')+fmt(bin.date,zoom===0?{month:'long',year:'numeric'}:{day:'numeric',month:'short'})));column.dataset.date=bin.events[0].start;column.append(heading);const group=el('div','bin-cards');
-  if(zoom===0){const b=el('button','milestone');b.append(el('span','milestone-count',bin.events.length),el('strong','',bin.events.some(e=>e.type==='test')?'Tests, treatments & changes':'Recorded moments'));const counts=Object.entries(labels).map(([type,label])=>[label,bin.events.filter(e=>e.type===type).length]).filter(([,n])=>n);b.append(el('span','',counts.map(([label,n])=>n+' '+label.toLowerCase()+(n===1?'':'s')).join(' · ')));b.addEventListener('click',()=>{zoom=1;renderTimeline();const target=[...container.querySelectorAll('.time-bin')].find(n=>n.dataset.date>=bin.date);target?.scrollIntoView({block:'nearest',inline:'center'});});group.append(b);const major=bin.events.find(e=>e.type==='consultation'&&e.precision==='day')||bin.events.find(e=>e.type==='test')||bin.events[0];group.append(eventButton(major));
-  }else{for(const event of bin.events.slice(0,zoom===1?3:5))group.append(eventButton(event));const remaining=bin.events.length-(zoom===1?3:5);if(remaining>0){const more=el('button','more-events','＋ '+remaining+' more events');more.addEventListener('click',()=>showGroup(bin));group.append(more);}}
-  column.append(group);world.append(column);
- }container.append(world);
- const unknown=events.filter(e=>!e.start);$('undated').hidden=!unknown.length;$('undated-label').textContent='Undated context · '+unknown.length+' facts';$('undated-events').replaceChildren(...unknown.map(eventButton));
- const vertical=innerHeight>innerWidth;document.body.dataset.orientation=vertical?'vertical':'horizontal';$('axis-hint').textContent=vertical?'Scroll down through time · Zoom out for milestones':'Scroll across through time · Zoom out for milestones · Gaps between occupied periods are compressed';
-}
-function showGroup(bin){$('event-title').textContent=fmt(bin.date)+' · '+bin.events.length+' events';$('event-kicker').textContent='EVENTS IN THIS PERIOD';$('event-meta').replaceChildren();$('event-body').replaceChildren(...bin.events.map(eventButton));$('event-labs').replaceChildren();$('event-source').textContent='Select a fact for its full text and original source.';$('previous-event').hidden=$('next-event').hidden=true;if(!$('event-dialog').open)$('event-dialog').showModal();}
-function showEvent(id){const e=record.events.find(e=>e.id===id);if(!e)return;selected=id;$('event-kicker').textContent=labels[e.type];$('event-title').textContent=e.title;$('event-meta').replaceChildren(el('span','badge',e.precision==='day'?fmt(e.start):e.dateLabel),el('span','badge '+e.type,e.status));$('event-body').replaceChildren(...e.body.split('\n').map(p=>el('p','',p)));$('event-labs').replaceChildren();if(e.measurements)$('event-labs').append(measurementTable(e.measurements));$('event-source').textContent='Source: '+e.source+' · '+e.section+(e.precision!=='day'?' · Placement is a reported date window; an exact event date is not known.':'');$('insight-title').textContent=e.title;$('insight-copy').textContent=e.status+' · '+(e.start?fmt(e.start):'Date not supplied');$('previous-event').hidden=$('next-event').hidden=false;const ordered=filteredEvents(record,filter),index=ordered.findIndex(x=>x.id===id);$('previous-event').disabled=index<=0;$('next-event').disabled=index>=ordered.length-1;if(!$('event-dialog').open)$('event-dialog').showModal();}
-function measurementTable(items){const table=el('table','measurements'),head=el('tr');head.append(el('th','','Measurement'),el('th','','Recorded value'));const thead=el('thead');thead.append(head);table.append(thead);const body=el('tbody');for(const m of items){const row=el('tr');row.append(el('td','',m.metric),el('td','',m.raw+' '+m.unit));body.append(row);}table.append(body);return table;}
-function renderLabs(){const labs=record?.labs||[];$('lab-section').hidden=!labs.length;if(!labs.length)return;const select=$('lab-select'),prior=select.value;select.replaceChildren(...labSeries(labs).map(series=>{const o=el('option','',series.metric+(series.unit?' · '+series.unit:''));o.value=series.key;return o;}));if([...select.options].some(o=>o.value===prior))select.value=prior;drawLab();}
-function drawLab(){const values=(labSeries(record.labs).find(s=>s.key===$('lab-select').value)?.readings||[]).sort((a,b)=>a.date.localeCompare(b.date));$('lab-table').replaceChildren(...values.map(l=>{const row=el('div','lab-reading');row.append(el('span','',fmt(l.date)),el('strong','',l.raw+' '+l.unit));return row;}));const valid=values.filter(l=>l.value!==null),box=$('lab-chart');box.replaceChildren();if(!valid.length){box.textContent='No numeric values available to plot.';return;}
- const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 600 180');svg.setAttribute('role','img');svg.setAttribute('aria-label',$('lab-select').value+' recorded values over time');const min=Math.min(...valid.map(l=>l.value)),max=Math.max(...valid.map(l=>l.value)),span=max-min||Math.abs(max)*.1||1,t0=Date.parse(valid[0].date),dt=Date.parse(valid.at(-1).date)-t0||1,coords=valid.map(l=>[valid.length===1?300:50+500*(Date.parse(l.date)-t0)/dt,140-90*(l.value-min)/span,l]);
- const line=document.createElementNS(ns,'path');line.setAttribute('d',coords.map(([x,y],i)=>(i?'L':'M')+x+','+y).join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','#467a6a');line.setAttribute('stroke-width','2');svg.append(line);
- for(const [x,y,l]of coords){const dot=document.createElementNS(ns,'circle');dot.setAttribute('cx',x);dot.setAttribute('cy',y);dot.setAttribute('r','5');dot.setAttribute('fill','#467a6a');const title=document.createElementNS(ns,'title');title.textContent=fmt(l.date)+': '+l.raw+' '+l.unit;dot.append(title);svg.append(dot);for(const [text,yy]of [[l.raw,y-14],[fmt(l.date,{day:'numeric',month:'short'}),172]]){const label=document.createElementNS(ns,'text');label.setAttribute('x',x);label.setAttribute('y',yy);label.setAttribute('text-anchor','middle');label.setAttribute('fill','#5a6d64');label.setAttribute('font-size','12');label.textContent=text;svg.append(label);}}box.append(svg);
-}
-async function importFile(file){if(!file)return;if(file.size>4_000_000)throw new Error('Choose a record smaller than 4 MB.');const generation=++loadGeneration,text=await file.text(),doc=/\.json$/i.test(file.name)?validateSnapshot(JSON.parse(text)):parseMarkdown(text,{name:file.name});if(generation!==loadGeneration)return;disconnect(false);preview=false;accept(doc,'Local record · '+file.name+' · not uploaded');}
-$('import').addEventListener('change',async e=>{try{await importFile(e.target.files[0]);}catch(error){notice(error.message,true);}finally{e.target.value='';}});
-$('demo').addEventListener('click',()=>{++loadGeneration;disconnect(false);preview=false;accept(demo(),'Fictional demo · no personal medical data');});
-for(const button of document.querySelectorAll('[data-type]'))button.addEventListener('click',()=>{filter.type=button.dataset.type;renderTimeline();});$('search').addEventListener('input',()=>{filter.search=$('search').value;renderTimeline();});
-function setZoom(value){zoom=Math.max(0,Math.min(2,value));renderTimeline();}$('zoom').addEventListener('input',()=>setZoom(+$('zoom').value));$('zoom-in').addEventListener('click',()=>setZoom(zoom+1));$('zoom-out').addEventListener('click',()=>setZoom(zoom-1));$('fit').addEventListener('click',()=>setZoom(0));addEventListener('resize',()=>{if(record)renderTimeline();});
-for(const button of document.querySelectorAll('[data-close]'))button.addEventListener('click',()=>$(button.dataset.close).close());$('sources-open').addEventListener('click',()=>$('sources-dialog').showModal());$('view-source').addEventListener('click',()=>{$('source-title').textContent=record.sources.map(s=>s.name).join(', ');$('source-text').textContent=record.sources.map(s=>s.text).join('\n\n---\n\n');$('source-dialog').showModal();});
-for(const [id,offset]of [['previous-event',-1],['next-event',1]])$(id).addEventListener('click',()=>{const all=filteredEvents(record,filter),i=all.findIndex(e=>e.id===selected);if(all[i+offset])showEvent(all[i+offset].id);});$('lab-select').addEventListener('change',drawLab);
-$('export').addEventListener('click',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:'application/json'})),a=el('a');a.href=url;a.download='health-timeline.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Snapshot exported. It contains your medical records; store it privately.');});
-function resetDetails(){for(const id of ['event-title','event-kicker','event-meta','event-body','event-labs','event-source','source-text','source-title','lab-chart','lab-table','lab-select'])$(id).replaceChildren();for(const id of ['event-dialog','source-dialog'])if($(id).open)$(id).close();$('insight-title').textContent='Every point has a source.';$('insight-copy').textContent='Select an event to read the full record and source context.';}
-function disconnect(clearRecord=true){drive?.clear();drive=null;driveFolder='';expires=0;$('disconnect-drive').hidden=true;$('connect-drive').hidden=false;if(clearRecord){++loadGeneration;record=null;sourceLabel='';preview=false;resetDetails();render();notice('Disconnected. Loaded records and session data cleared.');}}
-$('clear').addEventListener('click',()=>{disconnect();previewKey='';$('insight-title').textContent='Every point has a source.';$('insight-copy').textContent='Select an event to read the full record.';$('source-text').textContent='';$('event-body').replaceChildren();$('event-labs').replaceChildren();});$('disconnect-drive').addEventListener('click',()=>disconnect());
-async function loadDrive(){if(!drive||Date.now()>=expires)throw new Error('Google access expired. Connect again.');const generation=++loadGeneration;notice('Opening your health-data folder…');const doc=await drive.load(driveFolder,message=>notice(message));if(generation!==loadGeneration)return;preview=false;accept(doc,'Google Drive · checked '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+' · prepared '+new Date(doc.compiledAt).toLocaleDateString());}
-let googleLoading;async function googleReady(){if(window.google?.accounts?.oauth2)return;if(!googleLoading)googleLoading=new Promise((resolve,reject)=>{const script=el('script');script.src='https://accounts.google.com/gsi/client';script.onload=resolve;script.onerror=()=>{googleLoading=null;reject(new Error('Google sign-in did not load. Check your connection.'));};document.head.append(script);});await googleLoading;}
-$('drive-form').addEventListener('submit',async event=>{event.preventDefault();const client=$('client-id').value.trim();try{if(!/^[A-Za-z0-9_.-]+\.apps\.googleusercontent\.com$/.test(client))throw new Error('Enter a Google OAuth web client ID.');const root=folderId($('folder-id').value);await googleReady();const tokenClient=google.accounts.oauth2.initTokenClient({client_id:client,scope:'https://www.googleapis.com/auth/drive.readonly',include_granted_scopes:false,callback:async response=>{try{if(response.error||!response.access_token)throw new Error('Google connection was not completed.');if(!google.accounts.oauth2.hasGrantedAllScopes(response,'https://www.googleapis.com/auth/drive.readonly'))throw new Error('Drive read-only consent is required.');disconnect(false);drive=new HealthDrive(response.access_token);expires=Date.now()+Number(response.expires_in||3600)*1000;driveFolder=root;await loadDrive();$('disconnect-drive').hidden=false;$('connect-drive').hidden=true;$('drive-status').textContent='Connected · read-only. This browser tab keeps the access token in memory only.';$('sources-dialog').close();}catch(error){$('drive-status').textContent=error.message;notice(error.message,true);}},error_callback:()=>{$('drive-status').textContent='Google sign-in was cancelled or blocked. Try connecting again.';}});tokenClient.requestAccessToken({prompt:'select_account'});}catch(error){$('drive-status').textContent=error.message;}});
-async function loadPreview(){const generation=++loadGeneration,r=await fetch('./api/local-history',{headers:{'X-Health-Preview':previewKey},credentials:'omit',cache:'no-store'});if(!r.ok)throw new Error('Local preview unavailable. Restart the PC preview and open its private link.');const doc=validateSnapshot(await r.json());if(generation!==loadGeneration)return;preview=true;accept(doc,'Private PC preview · '+doc.sources[0].name+' · not uploaded');}
-$('refresh').addEventListener('click',async()=>{try{await (preview?loadPreview():loadDrive());}catch(error){notice(error.message,true);}});
-render();if(previewKey&&location.hostname==='127.0.0.1')loadPreview().catch(error=>notice(error.message,true));
+import {dateWindow, deltaSince, importedOperations, journal, materialize, overlaps,
+  statusFor, types, upsert, validateFact, validateOperation} from './journal.js';
+import {JournalDrive, scope} from './journal-drive.js';
+import {validDate} from './model.js';
+import {dateFromDay, dayLabel, dayNumber, describeGroup, positionOf, today} from './timeline.js';
+import {TimelineView} from './timeline-view.js';
+import {JournalCrypto, readOAuthConfig, unlockClientId} from './vault.js';
 
+const byId = id => document.getElementById(id);
+const open = id => byId(id).showModal();
+const node = (tag, text) => {
+  const value = document.createElement(tag);
+  if (text !== undefined) value.textContent = text;
+  return value;
+};
+
+const pending = new Map();
+let stored = new Map();
+let facts = [];
+let editable = null;
+let viewed = null;
+let extracted = [];
+let drive = null;
+let syncTimer;
+let syncing = false;
+const lastExported = new Set();
+let identityScript;
+const previewKey = location.hash.slice(1);
+if (previewKey) history.replaceState(null, '', location.pathname + location.search);
+
+const timeline = new TimelineView({
+  stage: byId('timeline'), slider: byId('zoom'), output: byId('viewport'),
+  onGroup: group => showGroup(group.items, group.label, group.counts),
+});
+const notice = text => { byId('notice').textContent = text; };
+const connectionStatus = text => { byId('connection-status').textContent = text; };
+
+function allOperations() { return new Map([...stored, ...pending]); }
+
+function refresh(fit = false) {
+  facts = materialize(allOperations().values());
+  timeline.setFacts(facts, fit);
+  const undated = facts.filter(fact => !fact.start);
+  byId('undated').hidden = !undated.length;
+  byId('undated').textContent = 'Undated facts (' + undated.length + ')';
+  byId('export-open').disabled = !stored.size && !pending.size;
+}
+
+function addOperations(operations, fit = false) {
+  let added = 0;
+  for (const op of operations) {
+    if (stored.has(op.id) || pending.has(op.id)) continue;
+    pending.set(op.id, op);
+    added++;
+  }
+  if (added) {
+    refresh(fit);
+    scheduleSync();
+  }
+  return added;
+}
+
+function markPending() {
+  if (pending.size && !drive) notice('Session only · connect Google Drive or export to keep these changes.');
+}
+
+const dateDescription = fact => {
+  if (!fact.start) return 'Date unknown';
+  const dates = fact.start === fact.end ? dayLabel(dayNumber(fact.start))
+    : dayLabel(dayNumber(fact.start)) + ' – ' + dayLabel(dayNumber(fact.end));
+  return fact.precision === 'approximate' ? 'Approximate · ' + dates : dates;
+};
+
+function showGroup(items, title, counts = '') {
+  byId('details-heading').textContent = items.length === 1 ? types[items[0].type] : title;
+  const days = items.filter(fact => fact.start);
+  const dateText = days.length ? dateDescription(dateWindow(days.map(fact => fact.start).sort()[0],
+    days.map(fact => fact.end).sort().at(-1))) : 'Dates unknown';
+  byId('details-period').textContent = items.length === 1 ? '' : [dateText, counts].filter(Boolean).join('\n');
+  byId('group-facts').replaceChildren(...(items.length > 1 ? items.map(fact => {
+    const button = node('button', fact.title.length > 90 ? fact.title.slice(0, 87) + '…' : fact.title);
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      showFact(fact);
+      byId('detail-title').scrollIntoView({block: 'nearest'});
+    });
+    return button;
+  }) : []));
+  const positions = days.map(positionOf);
+  const first = Math.min(...positions);
+  const last = Math.max(...positions);
+  const zoomGroup = byId('zoom-group');
+  zoomGroup.hidden = items.length < 2 || last <= first;
+  zoomGroup.onclick = () => {
+    byId('details-dialog').close();
+    timeline.move((first + last) / 2, Math.min(timeline.span * .7, Math.max(1, (last - first) * 1.45)));
+  };
+  byId('fact-details').hidden = items.length > 1;
+  if (items.length === 1) showFact(items[0]);
+  open('details-dialog');
+}
+
+function showFact(fact) {
+  viewed = fact;
+  byId('detail-title').textContent = fact.title;
+  byId('detail-status').textContent = [dateDescription(fact), fact.status].filter(Boolean).join(' · ');
+  byId('detail-body').textContent = fact.body;
+  byId('detail-source').textContent = fact.source ? 'Source · ' + fact.source : '';
+  byId('detail-measurements').replaceChildren(...fact.measurements.flatMap(measurement => [
+    node('dt', measurement.metric), node('dd', [measurement.raw, measurement.unit].filter(Boolean).join(' ')),
+  ]));
+  byId('fact-details').hidden = false;
+}
+
+const factForm = byId('fact-form');
+const factField = name => factForm.elements.namedItem(name);
+const factStatus = text => { factForm.querySelector('.form-status').textContent = text; };
+const numericFields = {weight: ['Weight', 'kg'], exercise: ['Duration', 'min'], fast: ['Duration', 'h']};
+
+function showMeasurement(type, setUnit = true) {
+  const spec = numericFields[type];
+  byId('measurement-fields').hidden = !spec;
+  factField('value').required = type === 'weight';
+  factField('unit').required = type === 'weight';
+  factField('value').min = type === 'weight' ? '0.000001' : '0';
+  if (spec) {
+    byId('measurement-label').textContent = spec[0];
+    if (setUnit) factField('unit').value = spec[1];
+  }
+}
+
+function editFact(fact = null) {
+  editable = fact;
+  factForm.reset();
+  factStatus('');
+  byId('fact-heading').textContent = fact ? 'Edit fact' : 'Add a fact';
+  byId('delete-fact').hidden = !fact;
+  factField('type').value = fact?.type ?? 'context';
+  factField('start').value = fact ? fact.start ?? '' : dateFromDay(today());
+  factField('end').value = fact?.end && fact.end !== fact.start ? fact.end : '';
+  factField('approximate').checked = fact?.precision === 'approximate';
+  factField('title').value = fact?.title ?? '';
+  factField('body').value = fact?.body ?? '';
+  showMeasurement(factField('type').value);
+  const measurement = fact?.measurements.find(m => m.metric === numericFields[fact.type]?.[0]);
+  if (measurement) {
+    factField('value').value = measurement.value ?? '';
+    factField('unit').value = measurement.unit;
+  }
+  open('fact-dialog');
+}
+
+for (const [id, name] of Object.entries(types)) byId('fact-type').add(new Option(name, id));
+byId('fact-type').addEventListener('change', event => {
+  factField('value').value = '';
+  showMeasurement(event.target.value);
+});
+factForm.addEventListener('submit', event => {
+  event.preventDefault();
+  try {
+    const type = factField('type').value;
+    const start = factField('start').value || null;
+    const end = factField('end').value || start;
+    const precision = factField('approximate').checked && start ? 'approximate' : undefined;
+    const title = factField('title').value.trim();
+    const body = factField('body').value.trim();
+    const raw = factField('value').value;
+    const [metric] = numericFields[type] ?? [];
+    if (metric && raw && !factField('unit').value.trim()) throw new Error('Enter a unit for the value.');
+    const previousMetric = numericFields[editable?.type]?.[0];
+    const measurements = editable?.measurements.filter(m => m.metric !== metric && m.metric !== previousMetric) ?? [];
+    if (metric && raw) measurements.push({metric, raw, value: Number(raw), unit: factField('unit').value.trim()});
+    const fact = validateFact({...dateWindow(start, end, precision), type, title, body, measurements,
+      status: editable?.type === type ? editable.status : statusFor(type), dateLabel: '',
+      origin: editable?.origin ?? 'manual', source: editable?.source ?? '',
+    });
+    addOperations([upsert(fact, editable)]);
+    byId('fact-dialog').close();
+    if (fact.start) {
+      const date = positionOf(fact);
+      const [from, to] = timeline.bounds;
+      if (date < from || date > to) timeline.move(date, timeline.span);
+    }
+    notice('Fact saved.');
+    markPending();
+  } catch (error) { factStatus(error.message); }
+});
+byId('delete-fact').addEventListener('click', () => {
+  if (!editable || !confirm('Delete this fact?')) return;
+  addOperations([validateOperation({id: crypto.randomUUID(), factId: editable.factId, changedAt: new Date().toISOString(),
+    previous: dateWindow(editable.start, editable.end, editable.precision), fact: null})]);
+  byId('fact-dialog').close();
+  notice('Fact deleted.');
+  markPending();
+});
+byId('add').addEventListener('click', () => editFact());
+byId('edit-fact').addEventListener('click', () => {
+  byId('details-dialog').close();
+  editFact(viewed);
+});
+byId('undated').addEventListener('click', () => {
+  const items = facts.filter(fact => !fact.start);
+  showGroup(items, 'Undated facts', describeGroup(items).counts);
+});
+byId('earlier').addEventListener('click', () => timeline.pan(-.32));
+byId('later').addEventListener('click', () => timeline.pan(.32));
+byId('fit').addEventListener('click', () => timeline.fit());
+byId('today').addEventListener('click', () => timeline.goToday());
+for (const button of document.querySelectorAll('button[data-close]')) {
+  button.addEventListener('click', () => button.closest('dialog').close());
+}
+
+byId('import-open').addEventListener('click', () => open('import-dialog'));
+const importStatus = text => { byId('import-status').textContent = text; };
+async function importFile(file) {
+  if (!file || file.size > 15_000_000) throw new Error('Choose a file under 15 MB.');
+  const content = await file.text();
+  const isJSON = /\.json$/i.test(file.name);
+  const operations = await importedOperations(isJSON ? JSON.parse(content) : content, {name: file.name, text: !isJSON});
+  const added = addOperations(operations, true);
+  importStatus(added ? 'Imported ' + added + ' journal changes.' : 'This record has already been imported.');
+  markPending();
+}
+byId('import-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button');
+  button.disabled = true;
+  try { await importFile(byId('import').files[0]); form.reset(); }
+  catch (error) { importStatus(error.message); }
+  finally { button.disabled = false; }
+});
+
+const extractionForm = byId('extract-form');
+function resetExtraction() {
+  extracted = [];
+  byId('extraction-results').replaceChildren();
+  byId('add-extracted').hidden = true;
+}
+async function fileBase64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(binary);
+}
+extractionForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = extractionForm.querySelector('button[type="submit"]');
+  const data = new FormData(extractionForm);
+  const description = String(data.get('description')).trim();
+  const file = data.get('attachment');
+  if (!description && !file.size) return importStatus('Add a description or choose a report or photo.');
+  if (file.size > 8_000_000) return importStatus('Choose an attachment under 8 MB.');
+  resetExtraction();
+  button.disabled = true;
+  importStatus('Extracting facts…');
+  try {
+    const attachment = file.size ? {name: file.name, content: await fileBase64(file)} : null;
+    const response = await fetch('./api/extract', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({description, attachment}), signal: AbortSignal.timeout(120_000),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !Array.isArray(data?.facts)) throw new Error(data?.error || 'The extraction server is unavailable.');
+    extracted = data.facts.map(validateFact);
+    byId('extraction-results').append(...extracted.map((fact, i) => {
+      const label = node('label');
+      const checkbox = node('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = i;
+      const measurements = fact.measurements.map(m => m.metric + ' ' + m.raw + ' ' + m.unit).join(' · ');
+      label.append(checkbox, node('span', [fact.title, dateDescription(fact), fact.status, fact.body, measurements].filter(Boolean).join(' · ')));
+      return label;
+    }));
+    byId('add-extracted').hidden = !extracted.length;
+    importStatus(extracted.length ? 'Review the dates and values, then check the facts to add.' : 'No facts were extracted.');
+  } catch (error) { importStatus(error.message); }
+  finally { button.disabled = false; }
+});
+byId('add-extracted').addEventListener('click', () => {
+  const items = [...byId('extraction-results').querySelectorAll('input:checked')].map(input => extracted[Number(input.value)]);
+  if (!items.length) return importStatus('Check at least one fact.');
+  addOperations(items.map(fact => upsert(fact)), true);
+  extractionForm.reset();
+  resetExtraction();
+  importStatus('Added ' + items.length + ' reviewed facts.');
+  markPending();
+});
+
+const exportForm = byId('export-form');
+const exportField = name => exportForm.elements.namedItem(name);
+const exportStatus = text => { exportForm.querySelector('.form-status').textContent = text; };
+function exportOptions() {
+  const mode = exportField('mode').value;
+  byId('export-range').hidden = !['range', 'delta'].includes(mode);
+  byId('export-since').hidden = mode !== 'delta';
+  byId('export-copy').textContent = ({
+    visible: 'Includes the facts represented by the dots and clusters currently on screen.',
+    range: 'Includes dated facts that overlap the selected range.',
+    delta: 'Includes additions, edits and deletions. Leave both dates blank to include undated changes.',
+  })[mode] + ' The downloaded JSON is readable without a passphrase.';
+  exportStatus('');
+}
+byId('export-open').addEventListener('click', () => {
+  const [from, to] = timeline.bounds.map(dateFromDay);
+  const delta = exportField('mode').value === 'delta';
+  exportField('from').value = delta ? '' : from;
+  exportField('to').value = delta ? '' : to;
+  exportOptions();
+  open('export-dialog');
+});
+byId('export-mode').addEventListener('change', () => {
+  const delta = exportField('mode').value === 'delta';
+  const [from, to] = timeline.bounds.map(dateFromDay);
+  exportField('from').value = delta ? '' : from;
+  exportField('to').value = delta ? '' : to;
+  exportOptions();
+});
+exportForm.addEventListener('submit', event => {
+  event.preventDefault();
+  try {
+    const mode = exportField('mode').value;
+    const from = exportField('from').value;
+    const to = exportField('to').value;
+    if ((mode === 'range' || mode === 'delta' && (from || to)) && (!validDate(from) || !validDate(to) || from > to)) {
+      throw new Error('Choose a valid start and end date.');
+    }
+    const since = exportField('since').value;
+    const selectedOperations = mode === 'visible'
+      ? timeline.groups.flatMap(group => group.items.map(fact => fact.operation))
+      : mode === 'range' ? facts.filter(fact => overlaps(fact, from, to)).map(fact => fact.operation)
+        : deltaSince([...allOperations().values()], since ? new Date(since).toISOString() : '', from, to);
+    const operations = mode === 'delta' ? selectedOperations : selectedOperations.map(op => ({...op, previous: null}));
+    if (!operations.length) return exportStatus('No matching facts or changes.');
+    const blob = new Blob([JSON.stringify(journal(operations, mode), null, 2)], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const link = node('a');
+    link.href = url;
+    link.download = 'health-view-' + mode + '-' + dateFromDay(today()) + '.json';
+    link.click();
+    for (const op of operations) lastExported.add(op.id);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    exportStatus('Exported ' + operations.length + ' entries.');
+  } catch (error) { exportStatus(error.message); }
+});
+
+function loadIdentity() {
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  if (!identityScript) identityScript = new Promise((resolve, reject) => {
+    const script = node('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.onload = resolve;
+    script.onerror = () => {
+      identityScript = null;
+      script.remove();
+      reject(new Error('Google sign-in could not load.'));
+    };
+    document.head.append(script);
+  });
+  return identityScript;
+}
+
+function googleToken(clientId) {
+  return new Promise((resolve, reject) => {
+    const client = window.google.accounts.oauth2.initTokenClient({
+      client_id: clientId, scope, include_granted_scopes: false,
+      callback: response => response.access_token ? resolve(response.access_token) : reject(new Error('Google Drive consent was not completed.')),
+      error_callback: () => reject(new Error('Google sign-in could not open or was closed.')),
+    });
+    client.requestAccessToken({prompt: 'select_account'});
+  });
+}
+
+async function sync() {
+  if (!drive || syncing) return;
+  const connection = drive;
+  const initial = new Map(pending);
+  syncing = true;
+  byId('sync').disabled = byId('disconnect').disabled = true;
+  connectionStatus('Syncing encrypted journal…');
+  try {
+    const remote = await connection.sync(initial);
+    const fit = !stored.size && !facts.some(fact => fact.start) && remote.size > 0;
+    stored = new Map([...stored, ...initial, ...remote]);
+    for (const id of initial.keys()) pending.delete(id);
+    refresh(fit);
+    connectionStatus('Synced · ' + facts.length + ' facts in the journal.');
+    notice('Google Drive synced.');
+    if (pending.size) scheduleSync();
+  } catch (error) {
+    connectionStatus(error.message);
+    notice('Drive sync paused. Unsynced changes are still in this session.');
+  } finally {
+    syncing = false;
+    byId('sync').disabled = byId('disconnect').disabled = false;
+  }
+}
+function scheduleSync() {
+  if (!drive) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(sync, 650);
+}
+
+byId('connection-open').addEventListener('click', () => {
+  open('connection-dialog');
+  loadIdentity().catch(error => connectionStatus(error.message));
+});
+const connectionForm = byId('connection-form');
+connectionForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = connectionForm.querySelector('button');
+  const data = new FormData(connectionForm);
+  button.disabled = true;
+  connectionStatus('Unlocking Market View configuration…');
+  try {
+    const config = data.get('config');
+    if (config.size > 20_000) throw new Error('Choose the encrypted Market View configuration.');
+    const clientId = await unlockClientId(readOAuthConfig(await config.text()), data.get('pin'));
+    const vault = new JournalCrypto(data.get('passphrase'));
+    await loadIdentity();
+    const token = await googleToken(clientId);
+    drive = new JournalDrive(token, vault);
+    connectionForm.reset();
+    connectionForm.hidden = true;
+    byId('drive-actions').hidden = false;
+    await sync();
+  } catch (error) { connectionStatus(error.message); }
+  finally { button.disabled = false; }
+});
+byId('sync').addEventListener('click', sync);
+byId('disconnect').addEventListener('click', () => {
+  clearTimeout(syncTimer);
+  drive = null;
+  stored = new Map();
+  viewed = editable = null;
+  byId('detail-body').textContent = '';
+  byId('detail-title').textContent = '';
+  byId('detail-measurements').replaceChildren();
+  byId('group-facts').replaceChildren();
+  byId('connection-form').hidden = false;
+  byId('drive-actions').hidden = true;
+  refresh();
+  connectionStatus('Disconnected from Google Drive.');
+  notice('');
+  markPending();
+});
+
+window.addEventListener('beforeunload', event => {
+  if ([...pending.keys()].some(id => !lastExported.has(id))) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
+refresh();
+if (previewKey) {
+  fetch('./api/local-history', {headers: {'X-Health-Preview': previewKey}}).then(response => {
+    if (!response.ok) throw new Error('The private preview link has expired.');
+    return response.json();
+  }).then(importedOperations).then(operations => {
+    addOperations(operations, true);
+    markPending();
+  }).catch(error => notice(error.message));
+}
