@@ -33,11 +33,14 @@ export function validateFact(fact) {
   }
   for (const m of fact.measurements) {
     if (!m || !requiredText(m.metric, 180) || !requiredText(m.raw, 160) || !optionalText(m.unit, 100) ||
-        (m.value !== null && !Number.isFinite(m.value))) throw new Error('A measurement is invalid.');
+        (m.value !== null && !Number.isFinite(m.value)) ||
+        [m.low, m.high].some(bound => bound !== undefined && bound !== null && !Number.isFinite(bound))) throw new Error('A measurement is invalid.');
   }
   const {start, end, precision, type, title, body, status, dateLabel, source, origin, measurements} = fact;
   return {start, end, precision, type, title, body, status, dateLabel, source, origin,
-    measurements: measurements.map(({metric, raw, unit, value}) => ({metric, raw, unit, value}))};
+    // A reference range printed with the result is kept only when present, so older facts are unchanged.
+    measurements: measurements.map(({metric, raw, unit, value, low = null, high = null}) => ({metric, raw, unit, value,
+      ...(Number.isFinite(low) && {low}), ...(Number.isFinite(high) && {high})}))};
 }
 
 export function validateOperation(op) {

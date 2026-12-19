@@ -1,4 +1,5 @@
-import {ROUTINE, dateFromDay, dayNumber, markers, relativeLabel, today} from './timeline.js';
+import {ROUTINE, dateFromDay, dayNumber, markers, positionOf, relativeLabel, today} from './timeline.js';
+import {describeRange, outOfRange} from './ranges.js';
 
 const inset = 22;
 const dateRange = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'});
@@ -106,6 +107,7 @@ export class TimelineView {
     this.groups = markers(this.facts, start, end, length, vertical);
     this.drawBands(start, end, length);
     this.drawMarkers(length, vertical);
+    this.drawRanges(start, end, length);
     const empty = document.getElementById('empty');
     const hasDated = this.facts.some(fact => fact.start);
     empty.hidden = this.groups.length > 0;
@@ -142,6 +144,29 @@ export class TimelineView {
         return band;
       });
     document.getElementById('bands').replaceChildren(...bands);
+  }
+
+  // Two lines stand for every parameter's lower and upper bound. A reading outside its range
+  // pokes out past the bound it crossed, as far as the shared log2 scale says; inside: nothing.
+  drawRanges(start, end, length) {
+    const spikes = outOfRange(this.facts).filter(({fact}) => positionOf(fact) >= start && positionOf(fact) <= end)
+      .map(({fact, side, amount, readings}) => {
+        const spike = make('button', 'spike ' + side);
+        spike.type = 'button';
+        spike.style.setProperty('--offset', ((positionOf(fact) - start) / this.span * length + inset) + 'px');
+        // Doubling past the bound fills the lane; anything outside shows at least a sliver.
+        spike.style.setProperty('--reach', Math.max(.12, Math.min(1, amount)));
+        const text = readings.map(({measurement: m, range}) => m.metric + ' ' + [m.raw, m.unit].filter(Boolean).join(' ')
+          + (side === 'low' ? ' · low' : ' · high') + ' (range ' + describeRange(range, m.unit) + ')').join('; ');
+        spike.title = text;
+        spike.setAttribute('aria-label', text + ' · ' + relativeLabel(positionOf(fact)));
+        spike.addEventListener('click', () => {
+          if (!this.blockClick) this.onGroup({items: [fact], label: fact.title, counts: ''});
+        });
+        return spike;
+      });
+    const lane = document.getElementById('ranges');
+    lane.replaceChildren(...lane.querySelectorAll('.bound'), ...spikes);
   }
 
   drawMarkers(length, vertical) {
@@ -237,7 +262,7 @@ export class TimelineView {
     if (this.pointers.size === 1) {
       this.blockClick = false;
       this.drag = {point, center: this.center};
-      if (!event.target.closest('.marker')) this.stage.setPointerCapture(event.pointerId);
+      if (!event.target.closest('.marker, .spike')) this.stage.setPointerCapture(event.pointerId);
       return;
     }
     this.blockClick = true;

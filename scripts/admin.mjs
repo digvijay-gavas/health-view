@@ -9,13 +9,12 @@ import {readFile, rm, stat, writeFile, mkdir} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {authorize, publisherHome, credentialsFile, readCredentials, saveCredentials, exchange} from './publish.mjs';
-import {JournalDrive} from '../src/journal-drive.js';
+import {authorize, publisherHome, credentialsFile, readCredentials, saveCredentials, exchange, parseDesktopClient,
+  readSharedClient, saveSharedClient, readKeyFile, pcDrive} from './publish.mjs';
 import {DEV_PORT, startDevLocal} from './dev-local.mjs';
 
 export const ADMIN_PORT = 5189;
 const MAX_BODY = 16384;
-const CLIENT_ID = /^\d+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/;
 const ASSETS = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8']], ['/style.css', ['style.css', 'text/css; charset=utf-8']]]);
 const HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"};
@@ -32,31 +31,43 @@ async function bodyJSON(req) {
 // Owns the saved account. Injected pieces (authorize, store, drive, viewer) let tests run without Google or DPAPI.
 export class AdminService {
   constructor({home, auth = authorize, store = {save: saveCredentials, read: readCredentials, remove: path => rm(path, {force: true}), exists: path => stat(path).then(() => true, () => false)},
-    drive = async saved => new JournalDrive((await exchange({...saved.client, refresh_token: saved.refreshToken, grant_type: 'refresh_token'})).access_token, saved.pin),
+    shared = {read: readSharedClient, save: saveSharedClient},
+    drive = async saved => pcDrive(saved, (await exchange({...saved.client, refresh_token: saved.refreshToken, grant_type: 'refresh_token'})).access_token),
     viewer = {start: () => startDevLocal({home})}} = {}) {
-    Object.assign(this, {path: credentialsFile(home), auth, store, drive, viewer});
+    Object.assign(this, {path: credentialsFile(home), auth, store, shared, drive, viewer});
     this.setup = null;
     this.check = null;
     this.devServer = null;
   }
 
   async status() {
-    return {connected: await this.store.exists(this.path), setup: this.setup && {state: this.setup.state, url: this.setup.url, error: this.setup.error},
+    const connected = await this.store.exists(this.path);
+    const saved = connected ? await this.store.read(this.path).catch(() => null) : null;
+    return {connected, hasKey: Boolean(saved && Object.keys(saved.keys ?? {}).length),
+      sharedClient: Boolean(await this.shared.read().catch(() => null)), setup: this.setup && {state: this.setup.state, url: this.setup.url, error: this.setup.error},
       check: this.check, viewer: this.devServer ? 'http://127.0.0.1:' + DEV_PORT + '/' : null};
   }
 
   // Starts the publisher's own PIN + Google consent page; the admin UI links to it and polls status.
+  // Uses the shared *-view Desktop client saved on this PC; a client file given here replaces it.
   async connect({client}) {
     if (this.setup?.state === 'waiting') return {url: this.setup.url};
     let parsed;
-    try { parsed = JSON.parse(client).installed; } catch { throw fail('DESKTOP_CLIENT_REQUIRED'); }
-    if (!CLIENT_ID.test(parsed?.client_id ?? '') || typeof parsed.client_secret !== 'string') throw fail('DESKTOP_CLIENT_REQUIRED');
+    if (client) {
+      try { parsed = parseDesktopClient(client); } catch { throw fail('DESKTOP_CLIENT_REQUIRED'); }
+      await this.shared.save(parsed);
+    } else {
+      parsed = await this.shared.read().catch(() => null);
+      if (!parsed) throw fail('DESKTOP_CLIENT_REQUIRED');
+    }
     const setup = this.setup = {state: 'starting', url: null, error: null};
     const ready = new Promise(done => {
-      this.auth({client_id: parsed.client_id, client_secret: parsed.client_secret}, url => { setup.url = url; setup.state = 'waiting'; done(); })
+      this.auth(parsed, url => { setup.url = url; setup.state = 'waiting'; done(); })
         .then(async account => {
           if (typeof account.credentials.refreshToken !== 'string') throw new Error('Google did not grant offline access. Connect again and allow it.');
-          await this.store.save(this.path, account.credentials);
+          // Reconnecting keeps a key already copied to this PC.
+          const previous = await this.store.exists(this.path) ? await this.store.read(this.path).catch(() => null) : null;
+          await this.store.save(this.path, {...account.credentials, keys: previous?.keys ?? account.credentials.keys ?? {}});
           setup.state = 'connected'; this.check = null;
         })
         .catch(error => { setup.state = 'failed'; setup.error = error.message; done(); });
@@ -64,6 +75,17 @@ export class AdminService {
     await ready;
     if (setup.state === 'failed') throw fail(setup.error);
     return {url: setup.url};
+  }
+
+  async importKey({file}) {
+    if (!await this.store.exists(this.path)) throw fail('GOOGLE_NOT_CONNECTED', 409);
+    if (typeof file !== 'string') throw fail('KEY_FILE_REQUIRED');
+    const saved = await this.store.read(this.path);
+    let keys;
+    try { keys = await readKeyFile(file, saved.pin); } catch (error) { throw fail(error.message); }
+    await this.store.save(this.path, {...saved, keys: {...saved.keys, ...keys}});
+    this.check = null;
+    return {keys: Object.keys(keys).length};
   }
 
   // Proves the saved refresh token, Drive access and PIN still work, without reporting any journal content.
@@ -126,7 +148,7 @@ export function createAdminServer({service, key = randomBytes(32).toString('base
       if (req.method === 'POST' && url.pathname === '/api/action') {
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return send(415, {error: 'JSON_REQUIRED'});
         const input = await bodyJSON(req);
-        const actions = {connect: 'connect', check: 'verify', disconnect: 'disconnect', viewer: 'openViewer', 'stop-viewer': 'closeViewer'};
+        const actions = {connect: 'connect', 'import-key': 'importKey', check: 'verify', disconnect: 'disconnect', viewer: 'openViewer', 'stop-viewer': 'closeViewer'};
         if (!Object.hasOwn(actions, input.action)) return send(400, {error: 'UNKNOWN_ACTION'});
         return send(200, {ok: true, result: await service[actions[input.action]](input) ?? null});
       }

@@ -4,7 +4,8 @@ import {JournalDrive, scope} from './journal-drive.js';
 import {validDate} from './model.js';
 import {dateFromDay, dayLabel, dayNumber, describeGroup, positionOf, today} from './timeline.js';
 import {TimelineView} from './timeline-view.js';
-import {unlockClientId} from './vault.js';
+import {describeRange, deviation} from './ranges.js';
+import {JournalCrypto, unlockClientId} from './vault.js';
 import {oauthConfig} from './oauth-config.js';
 
 const byId = id => document.getElementById(id);
@@ -63,6 +64,11 @@ function addOperations(operations, fit = false) {
   return added;
 }
 
+const rangeNote = measurement => {
+  const result = deviation(measurement);
+  return result?.side ? ' · ' + result.side + ' (range ' + describeRange(result.range, measurement.unit) + ')' : '';
+};
+
 const dateDescription = fact => {
   if (!fact.start) return 'Date unknown';
   const dates = fact.start === fact.end ? dayLabel(dayNumber(fact.start))
@@ -111,7 +117,7 @@ function showFact(fact) {
   byId('detail-body').textContent = fact.body;
   byId('detail-source').textContent = fact.source ? 'Source · ' + fact.source : '';
   byId('detail-measurements').replaceChildren(...fact.measurements.flatMap(measurement => [
-    node('dt', measurement.metric), node('dd', [measurement.raw, measurement.unit].filter(Boolean).join(' ')),
+    node('dt', measurement.metric), node('dd', [measurement.raw, measurement.unit].filter(Boolean).join(' ') + rangeNote(measurement)),
   ]));
   byId('fact-details').hidden = false;
 }
@@ -463,6 +469,27 @@ pinForm.addEventListener('submit', async event => {
     if (!unlocked) pinInput.focus();
   }
 });
+// The PC tools sign in as a separate Google app that cannot open this app's hidden key folder.
+// This file carries the key material to Health View Admin, encrypted with the PIN, and is
+// imported there once; it should be deleted afterwards.
+byId('pc-key').addEventListener('click', async () => {
+  if (!drive) return;
+  try {
+    const keys = await drive.exportKeys();
+    if (!Object.keys(keys).length) return notice('Save a fact first: the journal has no key yet.');
+    const sealed = await new JournalCrypto(drive.pin + ':health.pc-key').encrypt({version: 1, kind: 'health.pc-key', keys});
+    const url = URL.createObjectURL(new Blob([JSON.stringify({kind: 'health.pc-key', sealed})], {type: 'application/json'}));
+    const link = node('a');
+    link.href = url;
+    link.download = 'health-view-pc-key.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notice('Downloaded health-view-pc-key.json. Import it in Health View Admin, then delete the file.');
+  } catch (error) {
+    notice(error.message);
+  }
+});
+
 back.addEventListener('click', () => showPin());
 
 signIn.addEventListener('click', async () => {

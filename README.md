@@ -6,6 +6,26 @@ Pinch, Control-scroll, or use plus and minus with the timeline focused to zoom. 
 overlap become clusters with category names and counts. Select a cluster to see
 each fact or zoom to its dates.
 
+## Out-of-range lane
+
+Two thin lines run beside the timeline (down the right edge in portrait, along the
+bottom in landscape). They stand for the lower and upper bound of every measured
+parameter at once. A reading inside its range draws nothing. A reading outside
+pokes past the bound it crossed: left or down when low, right or up when high.
+The spike's length uses one scale for every parameter, log2 of the value over the
+bound, so half the lower bound or double the upper bound fills the lane. Select a
+spike to open its report. The details list each value outside its range and give
+the range used.
+
+A reference range printed on the report wins. Extraction now records it as `low`
+and `high` on each measurement. Without one, `src/ranges.js` supplies typical adult
+ranges for about 100 parameters: blood count, iron and vitamins, sugar, kidney and
+electrolytes, liver, lipids, thyroid and hormones, inflammation and clotting, and
+vital signs. Where the ranges for men and women differ it uses the wider span.
+Bounds convert into common alternative units. A name or unit it does not recognise
+gets no range rather than a guessed one. Typical ranges are a prompt to look, not
+a finding.
+
 ## Run locally
 
 Requires Node 22 or later.
@@ -75,10 +95,13 @@ npm run publish -- "C:\private\medical_history.md" --dry-run
 npm run publish -- "C:\private\medical_history.md" --client "C:\private\google-desktop-client.json"
 ```
 
-Use a Desktop OAuth client from the same Google Cloud project as the Health
-View web client. Open the local setup URL printed by the publisher, enter your
-Market View PIN there, and choose your Health View Google account. This grants
-the PC publisher separate Google authorization. The publisher uses the same
+The PC tools sign in as the shared, published *-view PC Google app (see
+[ARC-0002](docs/ARC-0002.md)), not the website's. Its Desktop client file is chosen
+once in Health View Admin (or passed with `--client`) and saved encrypted on this PC.
+Open the local setup URL printed by the publisher, enter your Market View PIN there,
+and choose your Health View Google account. The PC then needs the journal key copied
+once: on the website choose **Copy key to PC** in the menu and import the file in
+Health View Admin. The publisher uses the same
 Drive adapter and encryption as the timeline, skips existing journal changes,
 and reads the uploaded encrypted changes back to verify the result.
 
@@ -91,7 +114,10 @@ works without Google authorization and prints only counts.
 
 Double-click **Health View Admin.vbs** (or run `npm run admin`) to open a page on
 this PC at http://127.0.0.1:5189/. It connects Google once using the publisher's
-setup flow and saves the PIN and refresh credentials in the same DPAPI vault.
+setup flow and saves the PIN and refresh credentials in the same DPAPI vault. The
+Desktop client file is needed only the first time on a PC: it is kept encrypted in
+`%LOCALAPPDATA%\ViewApps` for every *-view app. **Journal key** imports the file
+downloaded with **Copy key to PC** on the website.
 **Check account** confirms that the saved account can unlock and read the journal,
 and reports only a count. **Open timeline** starts the local viewer. **Disconnect**
 removes the saved credentials. The journal in Drive is not changed.

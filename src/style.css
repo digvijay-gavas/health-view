@@ -132,6 +132,20 @@ button:disabled { opacity: .55; cursor: wait; }
 .marker.cluster .marker-dot { width: auto; min-width: 29px; height: 29px; padding: 0 .25rem; background: var(--panel); border: 1px solid var(--mark); font-size: .76rem; }
 .marker-label { position: absolute; bottom: calc(100% + .48rem); left: calc(50% + var(--label-shift, 0px)); transform: translateX(-50%); text-align: center; width: 8.4rem; font-size: .85rem; line-height: 1.24; font-weight: 550; overflow-wrap: anywhere; pointer-events: none; }
 .marker-label small { display: block; color: var(--muted); margin-top: .22rem; font-weight: 400; font-size: .75rem; }
+/* Out-of-range lane: two bound lines, a narrow gap between them, and room outside each for spikes. */
+#ranges { --gap: 6px; position: absolute; left: 22px; right: 22px; bottom: 0; height: 3.2rem; pointer-events: none; }
+#ranges .bound { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); }
+#ranges .bound.high { bottom: calc(50% + var(--gap) / 2); }
+#ranges .bound.low { top: calc(50% + var(--gap) / 2); }
+.spike {
+  position: absolute; left: var(--offset); width: 22px; transform: translateX(-50%); padding: 0; border: 0; border-radius: 0;
+  background: transparent; pointer-events: auto; touch-action: none;
+}
+.spike.high { top: 0; bottom: calc(50% + var(--gap) / 2); --spike: var(--symptom); }
+.spike.low { bottom: 0; top: calc(50% + var(--gap) / 2); --spike: var(--test); }
+.spike::before { content: ''; position: absolute; left: 4px; right: 4px; height: calc(var(--reach) * 100%); background: var(--spike); opacity: .8; }
+.spike.high::before { bottom: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.spike.low::before { top: 0; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 #empty { position: absolute; inset: 60% 1rem auto; text-align: center; color: var(--muted); pointer-events: none; }
 .timeline-footer { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; min-height: .5rem; padding-right: 4.5rem; }
 
@@ -143,7 +157,18 @@ button:disabled { opacity: .55; cursor: wait; }
   .tick::before { top: 50%; bottom: auto; left: calc(100% + .43rem); height: 1px; width: .5rem; }
   .marker { top: var(--offset); left: var(--cross); }
   #bands .band { top: var(--from); height: var(--size); left: calc(var(--cross) - 9px); width: 5px; }
-  .marker-label { bottom: auto; top: 50%; left: calc(100% + .26rem); transform: translateY(-50%); width: clamp(7rem, 48vw, 13rem); text-align: left; }
+  .marker-label { bottom: auto; top: 50%; left: calc(100% + .26rem); transform: translateY(-50%); width: clamp(6.5rem, calc(100vw - var(--cross) - 8.2rem), 13rem); text-align: left; }
+  /* Upright: the lane runs down the right edge, low readings poke left and high ones right. */
+  #ranges { left: auto; right: 0; top: 22px; bottom: 22px; width: 4.5rem; height: auto; }
+  #ranges .bound { top: 0; bottom: 0; width: 1px; height: auto; }
+  #ranges .bound.low { top: 0; bottom: 0; left: auto; right: calc(50% + var(--gap) / 2); }
+  #ranges .bound.high { top: 0; bottom: 0; left: calc(50% + var(--gap) / 2); right: auto; }
+  .spike { left: auto; top: var(--offset); bottom: auto; width: auto; height: 24px; transform: translateY(-50%); }
+  .spike.low { left: 0; right: calc(50% + var(--gap) / 2); top: var(--offset); bottom: auto; }
+  .spike.high { left: calc(50% + var(--gap) / 2); right: 0; top: var(--offset); bottom: auto; }
+  .spike.low::before, .spike.high::before { top: 3px; bottom: 3px; height: auto; width: calc(var(--reach) * 100%); }
+  .spike.low::before { left: auto; right: 0; clip-path: polygon(0 50%, 100% 0, 100% 100%); }
+  .spike.high::before { left: 0; right: auto; clip-path: polygon(0 0, 100% 50%, 0 100%); }
   #empty { inset: 40% .5rem auto calc(var(--cross) + 1.5rem); text-align: left; }
 }
 @media (max-width: 420px) {

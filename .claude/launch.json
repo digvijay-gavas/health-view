@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {"name": "dev-local", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:local"], "port": 5188},
+    {"name": "dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5187}
+  ]
+}

@@ -18,11 +18,13 @@ function call(port, path, {method = 'GET', headers = {}, body, host = '127.0.0.1
     req.on('error', fail); req.end(body);
   });
 }
-const synthetic = {client: {client_id: '1-synthetic.apps.googleusercontent.com', client_secret: 'synthetic'}, pin: '135790', refreshToken: 'synthetic-refresh'};
+const synthetic = {client: {client_id: '1-synthetic.apps.googleusercontent.com', client_secret: 'synthetic'}, pin: '135790', refreshToken: 'synthetic-refresh',
+  keys: {'synthetic-key': 'A'.repeat(43) + '='}};
 
 function fakeService(home) {
   const files = new Map();
-  return new AdminService({home,
+  let shared = null;
+  return new AdminService({home, shared: {read: async () => shared, save: async client => { shared = client; }},
     store: {save: async (path, value) => files.set(path, value), read: async path => files.get(path), remove: async path => files.delete(path), exists: async path => files.has(path)},
     auth: async (client, onReady) => { onReady('http://127.0.0.1:1/setup/synthetic'); return {pin: synthetic.pin, remember: true, credentials: {...synthetic, client}}; },
     drive: async saved => ({load: async () => new Map([['a', {}], ['b', {}]]), clear() {}, saved}),
@@ -48,6 +50,7 @@ test('admin requires its launch key, then connects, checks and disconnects a syn
     assert.equal((await call(port, '/api/status', {headers})).json().connected, false);
     assert.equal((await action({action: 'viewer'})).json().error, 'GOOGLE_NOT_CONNECTED');
     assert.equal((await action({action: 'connect', client: '{"web":{}}'})).json().error, 'DESKTOP_CLIENT_REQUIRED');
+    assert.equal((await action({action: 'connect', client: null})).json().error, 'DESKTOP_CLIENT_REQUIRED');
     assert.equal((await action({action: 'run-anything'})).status, 400);
     assert.equal((await call(port, '/api/action', {method: 'POST', headers: {...headers, Origin: 'http://evil.test', 'Content-Type': 'application/json'}, body: '{"action":"disconnect"}'})).status, 403);
 
@@ -55,6 +58,12 @@ test('admin requires its launch key, then connects, checks and disconnects a syn
     assert.equal(connected.json().result.url, 'http://127.0.0.1:1/setup/synthetic');
     await new Promise(done => setTimeout(done, 10));
     assert.equal((await call(port, '/api/status', {headers})).json().connected, true);
+
+    let status = (await call(port, '/api/status', {headers})).json();
+    assert.deepEqual([status.sharedClient, status.hasKey], [true, true]);
+    // Reconnecting uses the saved shared client without a file.
+    assert.equal((await action({action: 'connect', client: null})).status, 200);
+    assert.equal((await action({action: 'import-key', file: '{"kind":"other"}'})).json().error, 'KEY_FILE_REQUIRED');
 
     const check = (await action({action: 'check'})).json().result;
     assert.deepEqual([check.ok, check.changes], [true, 2]);
@@ -96,6 +105,13 @@ test('dev:local serves the bypass only to same-origin pages and keeps Drive read
     assert.equal((await call(port, '/dev-drive/upload/drive/v3/files?uploadType=multipart', {method: 'POST', headers: {'Sec-Fetch-Site': 'same-origin'}, body: 'x'})).status, 403);
     assert.equal((await call(port, '/dev-drive/oauth2/v2/userinfo', {headers: {'Sec-Fetch-Site': 'same-origin'}})).status, 403);
     assert.equal((await call(port, '/dev-drive/drive/v3/files', {headers: {'Sec-Fetch-Site': 'cross-site'}})).status, 403);
+    assert.equal(drive.length, 1);
+    // The key copied to the PC stands in for the website's app-data folder; nothing reaches Google.
+    const keyed = await call(port, '/dev-drive/drive/v3/files?spaces=appDataFolder&q=x', {headers: {'Sec-Fetch-Site': 'same-origin'}});
+    assert.deepEqual(keyed.json().files.map(file => file.id), ['synthetic-key']);
+    const secret = await call(port, '/dev-drive/drive/v3/files/synthetic-key?alt=media', {headers: {'Sec-Fetch-Site': 'same-origin'}});
+    assert.deepEqual(secret.json(), {version: 1, secret: synthetic.keys['synthetic-key']});
+    assert.equal((await call(port, '/dev-drive/drive/v3/files/generateIds?space=appDataFolder', {headers: {'Sec-Fetch-Site': 'same-origin'}})).status, 403);
     assert.equal(drive.length, 1);
   } finally { await close(live); }
 });

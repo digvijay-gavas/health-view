@@ -20,6 +20,7 @@ const HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"};
 const DRIVE_PATH = /^(upload\/)?drive\/v3\/files(\/[A-Za-z0-9_-]+)?(\/generateIds)?$/;
 const MAX_UPLOAD = 8 * 1048576;
+const KEY_NAME = 'health-view-journal-key-v1.json';
 
 // Runs before app.js: a stand-in for Google Identity Services and a fetch shim that sends
 // googleapis.com calls to this server, then fills the saved PIN and presses sign-in.
@@ -64,6 +65,18 @@ export function createDevServer({account, write = false, port = DEV_PORT, fetche
     if (!DRIVE_PATH.test(path) || !['GET', 'POST', 'PATCH'].includes(req.method)) return send(res, 403, '{"error":"local dev proxy: not allowed"}', 'application/json');
     // generateIds is a GET in Drive v3; every other write needs HV_DEV_WRITE=1.
     if (writing && !write) return send(res, 403, '{"error":"local dev proxy: read-only"}', 'application/json');
+    // The PC's Google app cannot open the website's hidden app-data folder, so the key copied to
+    // this PC stands in for it: the viewer code runs unchanged.
+    const params = new URLSearchParams(search);
+    const keys = (await account()).keys ?? {};
+    const named = path.match(/^drive\/v3\/files\/([A-Za-z0-9_-]+)$/)?.[1];
+    const keyId = named && Object.hasOwn(keys, named) ? named : null;
+    if (params.get('spaces') === 'appDataFolder' || params.get('space') === 'appDataFolder' || keyId) {
+      if (writing || path !== 'drive/v3/files' && !keyId) return send(res, 403, '{"error":"local dev proxy: the key is read-only here"}', 'application/json');
+      const json = value => send(res, 200, JSON.stringify(value), 'application/json');
+      if (!keyId) return json({files: Object.keys(keys).map((id, i) => ({id, name: KEY_NAME, size: '80', createdTime: new Date(i * 1000).toISOString()}))});
+      return json(params.get('alt') === 'media' ? {version: 1, secret: keys[keyId]} : {name: KEY_NAME, parents: ['appDataFolder'], spaces: ['appDataFolder'], size: '80'});
+    }
     let body;
     if (writing) {
       const parts = []; let size = 0;

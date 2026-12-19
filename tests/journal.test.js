@@ -4,7 +4,8 @@ import {dateWindow, deltaSince, importedOperations, journal, materialize, readJo
 import {dayNumber, describeGroup, episodeFor, markers} from '../src/timeline.js';
 import {unlockClientId} from '../src/vault.js';
 import {JournalDrive} from '../src/journal-drive.js';
-import {publishJournal} from '../scripts/publish.mjs';
+import {publishJournal, readKeyFile} from '../scripts/publish.mjs';
+import {JournalCrypto} from '../src/vault.js';
 import {parseMarkdown} from '../src/model.js';
 
 const source = [
@@ -147,6 +148,27 @@ test('Market View PIN unlocks its OAuth ID and Drive creates and reuses an encry
   const wrong = new JournalDrive('fake-token', '100234', fetcher);
   await assert.rejects(wrong.sync(local), /decrypt/);
   assert.equal(journalFiles.size, 1);
+
+  // The PC is a separate Google app: it never opens app data, and works from the copied key.
+  const keys = await another.exportKeys();
+  assert.deepEqual(Object.keys(keys), [...appFiles.keys()]);
+  const sealed = await new JournalCrypto(pin + ':health.pc-key').encrypt({version: 1, kind: 'health.pc-key', keys});
+  const file = JSON.stringify({kind: 'health.pc-key', sealed});
+  assert.deepEqual(await readKeyFile(file, pin), keys);
+  await assert.rejects(readKeyFile(file, '100234'), /KEY_FILE_WRONG_PIN/);
+  await assert.rejects(readKeyFile('{"kind":"other"}', pin), /KEY_FILE_REQUIRED/);
+  const pcFetcher = (url, options) => {
+    assert.doesNotMatch(String(url), /appDataFolder/);
+    assert.ok(!appFiles.has(new URL(url).pathname.split('/').at(-1)));
+    return fetcher(url, options);
+  };
+  const extra = await importedOperations('- 2026-11-05 | note | Synthetic PC entry', {text: true});
+  const pc = new JournalDrive('fake-token', pin, pcFetcher, {keys: await readKeyFile(file, pin)});
+  assert.deepEqual(await publishJournal(pc, [...operations, ...extra]), {verified: operations.length + 1, added: 1});
+  assert.equal(journalFiles.size, 2);
+  const web = new JournalDrive('fake-token', pin, fetcher);
+  assert.ok((await web.load()).has(extra[0].id));
+  await assert.rejects(new JournalDrive('fake-token', pin, pcFetcher, {keys: {}}).load(), /does not have the journal key/);
 });
 
 test('legacy version-1 snapshots migrate without dropping approximate or undated facts', async () => {

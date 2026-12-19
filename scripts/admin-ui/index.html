@@ -9,12 +9,17 @@
  <div id="workspace" hidden>
   <section class="panel"><div class="section-head"><div><p class="eyebrow">01 / ACCOUNT</p><h2>Google Drive</h2></div><span id="google-state" class="badge">Not connected</span></div>
    <p>Connect the Google account that holds your encrypted <code>health-data</code> journal. The refresh token and PIN are saved encrypted for this Windows user only (the same vault the PC publisher uses).</p>
-   <form id="connect-form"><label for="client">Google Desktop OAuth client file</label><input id="client" type="file" accept=".json,application/json" required><p class="hint">Use a Desktop client from the same Google Cloud project as Health View.</p><button type="submit" id="connect">Connect Google</button></form>
+   <form id="connect-form"><label for="client">Shared PC Google app (Desktop OAuth client file)</label><input id="client" type="file" accept=".json,application/json"><p class="hint" id="client-hint">The PC tools of every *-view app use one published Desktop client. Choose its file once; it is saved encrypted on this PC for the other apps too.</p><button type="submit" id="connect">Connect Google</button></form>
    <p id="setup" class="feedback" role="status" hidden></p>
    <div class="actions"><button type="button" id="check" class="secondary">Check account</button><button type="button" id="disconnect" class="secondary">Disconnect</button></div>
    <p id="check-result" class="feedback" role="status" hidden></p>
   </section>
-  <section class="panel"><div class="section-head"><div><p class="eyebrow">02 / LOCAL VIEWER</p><h2>Open your timeline</h2></div><span id="viewer-state" class="badge">Stopped</span></div>
+  <section class="panel"><div class="section-head"><div><p class="eyebrow">02 / JOURNAL KEY</p><h2>Copy the key to this PC</h2></div><span id="key-state" class="badge">Missing</span></div>
+   <p>The PC signs in as a separate Google app, which cannot open the website's hidden key folder. On the website, choose <strong>Copy key to PC</strong> in the menu, import the downloaded file here, then delete it. The file opens only with your PIN.</p>
+   <form id="key-form"><label for="key-file">health-view-pc-key.json</label><input id="key-file" type="file" accept=".json,application/json" required><button type="submit" id="import-key">Import key</button></form>
+   <p id="key-result" class="feedback" role="status" hidden></p>
+  </section>
+  <section class="panel"><div class="section-head"><div><p class="eyebrow">03 / LOCAL VIEWER</p><h2>Open your timeline</h2></div><span id="viewer-state" class="badge">Stopped</span></div>
    <p>Opens the viewer from <code>src/</code> on this PC with the PIN and Google sign-in done for you, using the saved account. Drive is read-only here, so development code cannot change your journal.</p>
    <div class="actions"><button type="button" id="viewer">Open timeline</button><button type="button" id="stop-viewer" class="secondary" hidden>Stop viewer</button></div>
    <p id="viewer-result" class="feedback" role="status" hidden></p>

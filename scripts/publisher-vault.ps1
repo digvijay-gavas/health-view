@@ -1,7 +1,9 @@
-param([Parameter(Mandatory=$true)][ValidateSet('protect','unprotect')][string]$Operation)
+param([Parameter(Mandatory=$true)][ValidateSet('protect','unprotect')][string]$Operation,
+      [string]$Purpose = 'Health View publisher v1')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security
-$entropy = [Text.Encoding]::UTF8.GetBytes('Health View publisher v1')
+# The purpose is DPAPI entropy: a file sealed for one purpose cannot be opened as another.
+$entropy = [Text.Encoding]::UTF8.GetBytes($Purpose)
 $scope = [Security.Cryptography.DataProtectionScope]::CurrentUser
 $value = [Console]::In.ReadToEnd()
 if ($Operation -eq 'protect') {

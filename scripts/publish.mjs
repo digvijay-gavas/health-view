@@ -7,7 +7,8 @@ import {basename, dirname, join} from 'node:path';
 import {homedir} from 'node:os';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
-import {JournalDrive, scope} from '../src/journal-drive.js';
+import {JournalDrive, pcScope as scope} from '../src/journal-drive.js';
+import {JournalCrypto} from '../src/vault.js';
 import {importedOperations, materialize} from '../src/journal.js';
 import {oauthConfig} from '../src/oauth-config.js';
 import {unlockClientId} from '../src/vault.js';
@@ -32,13 +33,13 @@ export async function publishJournal(drive, operations) {
   throw new Error('Drive did not return every journal change after publishing. Retry safely to verify.');
 }
 
-function protect(operation, value) {
+export function protect(operation, value, purpose = 'Health View publisher v1') {
   if (process.platform !== 'win32') throw new Error('Remembered publisher credentials require Windows.');
   return new Promise((resolve, reject) => {
     const system = process.env.SystemRoot || 'C:/Windows';
     const exe = join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const helper = fileURLToPath(new URL('./publisher-vault.ps1', import.meta.url));
-    const child = spawn(exe, ['-NoProfile', '-NonInteractive', '-File', helper, operation],
+    const child = spawn(exe, ['-NoProfile', '-NonInteractive', '-File', helper, operation, '-Purpose', purpose],
       {windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']});
     let output = '';
     child.stdout.setEncoding('utf8');
@@ -65,6 +66,47 @@ export async function saveCredentials(path, account) {
     await rename(temp, path);
   } finally { await rm(temp, {force: true}); }
 }
+
+// The *-view apps share one published Desktop OAuth client for their PC tools (ARC-0002). It is
+// saved once per Windows user, sealed with DPAPI, and read by each app's admin page.
+const SHARED_PURPOSE = 'View Apps desktop client v1';
+export const sharedClientFile = (base = process.env.VIEW_APPS_HOME) =>
+  join(privatePath(base ?? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'ViewApps')), 'google-desktop-client.dpapi');
+
+export function parseDesktopClient(text) {
+  let client;
+  try { client = JSON.parse(text).installed; } catch {}
+  if (!clientIdPattern.test(client?.client_id ?? '') || typeof client.client_secret !== 'string') throw new Error('DESKTOP_CLIENT_REQUIRED');
+  return {client_id: client.client_id, client_secret: client.client_secret};
+}
+
+export async function saveSharedClient(client, path = sharedClientFile()) {
+  await mkdir(dirname(path), {recursive: true, mode: 0o700});
+  const temp = path + '.' + randomBytes(8).toString('hex') + '.tmp';
+  try {
+    await writeFile(temp, await protect('protect', JSON.stringify({installed: client}), SHARED_PURPOSE), {flag: 'wx', mode: 0o600});
+    await rename(temp, path);
+  } finally { await rm(temp, {force: true}); }
+}
+
+export async function readSharedClient(path = sharedClientFile()) {
+  const sealed = await readFile(path, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+  return sealed && parseDesktopClient(await protect('unprotect', sealed, SHARED_PURPOSE));
+}
+
+// Opens the key file downloaded from the website's "Copy key to PC" with the saved PIN.
+export async function readKeyFile(text, pin) {
+  let doc;
+  try { doc = JSON.parse(text); } catch {}
+  if (doc?.kind !== 'health.pc-key' || !doc.sealed) throw new Error('KEY_FILE_REQUIRED');
+  const opened = await new JournalCrypto(pin + ':health.pc-key').decrypt(doc.sealed).catch(() => { throw new Error('KEY_FILE_WRONG_PIN'); });
+  const entries = Object.entries(opened?.keys ?? {});
+  if (opened?.kind !== 'health.pc-key' || !entries.length || entries.length > 20 ||
+      !entries.every(([id, secret]) => /^[A-Za-z0-9_-]+$/.test(id) && /^[A-Za-z0-9+/]{43}=$/.test(secret))) throw new Error('KEY_FILE_REQUIRED');
+  return Object.fromEntries(entries);
+}
+
+export const pcDrive = (saved, token, fetcher) => new JournalDrive(token, saved.pin, fetcher, {keys: saved.keys ?? {}});
 
 export async function readCredentials(path) {
   try {
@@ -140,12 +182,9 @@ export async function authorize(client, onReady = url => console.log('Open this 
               }
               const form = new URLSearchParams(body);
               const candidate = form.get('pin');
-              let webId;
-              try { webId = await unlockClientId(oauthConfig, candidate); }
+              // The PIN must still open Health View's own configuration, so a mistyped PIN fails here.
+              try { await unlockClientId(oauthConfig, candidate); }
               catch { return reply(400, 'The PIN could not unlock Health View. Go back and try again.'); }
-              if (webId.split('-')[0] !== client.client_id.split('-')[0]) {
-                return reply(400, 'Use a Desktop OAuth client from the same Google Cloud project as Health View.');
-              }
               pin = candidate;
               remember = form.get('remember') === 'yes';
               const consent = new URL('https://accounts.google.com/o/oauth2/v2/auth');
@@ -169,10 +208,10 @@ export async function authorize(client, onReady = url => console.log('Open this 
           const tokens = await exchange({...client, code, redirect_uri: redirect, code_verifier: verifier, grant_type: 'authorization_code'});
           const granted = new Set((tokens.scope ?? '').split(' '));
           if (!scope.split(' ').every(item => granted.has(item)) || remember && typeof tokens.refresh_token !== 'string') {
-            throw new Error('Grant both Health View Drive permissions and offline access when remembering the publisher.');
+            throw new Error('Grant Google Drive access and offline access when remembering the publisher.');
           }
           reply(200, 'Google authorized Health View. Return to the original chat or terminal for upload status.');
-          finish(null, {pin, remember, token: tokens.access_token, credentials: {client, pin, refreshToken: tokens.refresh_token}});
+          finish(null, {pin, remember, token: tokens.access_token, credentials: {client, pin, refreshToken: tokens.refresh_token, keys: {}}});
         } catch (error) {
           reply(400, 'Publisher authorization could not finish. See the terminal status.');
           finish(error);
@@ -201,20 +240,22 @@ async function main() {
 
   const credentialsPath = credentialsFile(values.home);
   let account;
-  if (values.client) {
-    const file = privatePath(await realpath(privatePath(values.client)));
-    const client = JSON.parse(await readFile(file, 'utf8')).installed;
-    if (!clientIdPattern.test(client?.client_id ?? '') || typeof client.client_secret !== 'string') {
-      throw new Error('Choose a Google Desktop OAuth client JSON.');
-    }
-    account = await authorize({client_id: client.client_id, client_secret: client.client_secret});
+  let saved;
+  try { saved = await readCredentials(credentialsPath); } catch { saved = null; }
+  if (values.client || !saved) {
+    const file = values.client && privatePath(await realpath(privatePath(values.client)));
+    const client = file ? parseDesktopClient(await readFile(file, 'utf8')) : await readSharedClient();
+    if (!client) throw new Error('Connect Google in Health View Admin first, or pass --client with the shared Desktop OAuth client JSON.');
+    account = await authorize(client);
+    // A new sign-in keeps the key already copied to this PC.
+    account.credentials.keys = saved?.keys ?? {};
     if (account.remember) await saveCredentials(credentialsPath, account.credentials);
+    saved = account.credentials;
+    saved.pin = account.pin;
   } else {
-    const saved = await readCredentials(credentialsPath);
-    const token = await exchange({...saved.client, refresh_token: saved.refreshToken, grant_type: 'refresh_token'});
-    account = {pin: saved.pin, token: token.access_token};
+    account = {token: (await exchange({...saved.client, refresh_token: saved.refreshToken, grant_type: 'refresh_token'})).access_token};
   }
-  const result = await publishJournal(new JournalDrive(account.token, account.pin, (url, options) =>
+  const result = await publishJournal(pcDrive(saved, account.token, (url, options) =>
     fetch(url, {...options, signal: AbortSignal.timeout(30_000)})), operations);
   console.log('Verified ' + result.verified + ' journal changes in health-data (' + result.added + ' new).');
 }

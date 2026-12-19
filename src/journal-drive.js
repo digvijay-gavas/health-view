@@ -9,13 +9,20 @@ const folderName = 'health-data';
 const folderMime = 'application/vnd.google-apps.folder';
 const folderTag = "appProperties has { key='healthViewJournal' and value='1' }";
 const driveId = /^[A-Za-z0-9_-]+$/;
-export const scope = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata';
+// The website and the PC tools are separate Google apps (ARC-0002). Drive's per-app limits would
+// hide each one's files from the other, so both ask for full Drive access. Only the website's app
+// can open its hidden app-data folder, so the PC holds a copy of the key material instead.
+export const scope = 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.appdata';
+export const pcScope = 'https://www.googleapis.com/auth/drive';
+const keyFormat = /^[A-Za-z0-9+/]{43}=$/;
 
 export class JournalDrive {
-  constructor(token, pin, fetcher = globalThis.fetch.bind(globalThis)) {
+  // keys: {keyId: secret} copied to the PC. When given, the hidden app-data folder is never used.
+  constructor(token, pin, fetcher = globalThis.fetch.bind(globalThis), {keys = null} = {}) {
     this.token = token;
     this.pin = pin;
     this.fetcher = fetcher;
+    this.keys = keys;
     this.cache = new Map();
     this.vaults = new Map();
     this.folderId = null;
@@ -25,8 +32,10 @@ export class JournalDrive {
   clear() {
     this.token = null;
     this.pin = null;
+    this.keys = null;
     this.cache.clear();
     this.vaults.clear();
+    this.secrets?.clear();
   }
 
   async request(base, query, options = {}) {
@@ -98,8 +107,23 @@ export class JournalDrive {
       {method: 'POST', headers: {'Content-Type': 'multipart/related; boundary=' + boundary}, body}, id);
   }
 
+  // Every key in the app-data folder, oldest first, for copying to a PC (encrypted with the PIN by the caller).
+  async exportKeys() {
+    const keys = {};
+    for (const {id} of await this.list('appDataFolder', `name = '${keyName}'`)) {
+      await this.vault(id);
+      keys[id] = this.secrets.get(id);
+    }
+    return keys;
+  }
+
   async ensureWriteKey() {
     if (this.writeKeyId) return this.writeKeyId;
+    if (this.keys) {
+      const [id] = Object.keys(this.keys);
+      if (!id) throw new Error('Copy the Health View key to this PC first.');
+      return this.writeKeyId = id;
+    }
     const keys = await this.list('appDataFolder', `name = '${keyName}'`);
     if (keys.length) {
       this.writeKeyId = keys[0].id;
@@ -107,6 +131,7 @@ export class JournalDrive {
       const id = await this.generateId('appDataFolder');
       const secret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
       await this.putJSON(id, keyName, 'appDataFolder', {version: 1, secret});
+      (this.secrets ??= new Map()).set(id, secret);
       this.vaults.set(id, new JournalCrypto(this.pin + ':' + secret));
       this.writeKeyId = id;
     }
@@ -115,6 +140,11 @@ export class JournalDrive {
 
   async vault(keyId) {
     if (!driveId.test(keyId ?? '')) throw new Error('The journal has an invalid encryption key reference.');
+    if (!this.vaults.has(keyId) && this.keys) {
+      const secret = this.keys[keyId];
+      if (!keyFormat.test(secret ?? '')) throw new Error('This PC does not have the journal key. Copy the Health View key to this PC again.');
+      this.vaults.set(keyId, new JournalCrypto(this.pin + ':' + secret));
+    }
     if (!this.vaults.has(keyId)) {
       // Only app-data records created as Health View keys can supply key material.
       const metadata = await this.request(files + '/' + keyId, {fields: 'name,parents,spaces,size'});
@@ -122,9 +152,10 @@ export class JournalDrive {
         throw new Error('The journal encryption key is unavailable.');
       }
       const key = await this.request(files + '/' + keyId, {alt: 'media'});
-      if (key.version !== 1 || !/^[A-Za-z0-9+/]{43}=$/.test(key.secret)) {
+      if (key.version !== 1 || !keyFormat.test(key.secret)) {
         throw new Error('The journal encryption key is invalid.');
       }
+      (this.secrets ??= new Map()).set(keyId, key.secret);
       this.vaults.set(keyId, new JournalCrypto(this.pin + ':' + key.secret));
     }
     return this.vaults.get(keyId);
