@@ -204,3 +204,72 @@ export function describeRange(range, unit = '') {
     : number(range.low) + '–' + number(range.high);
   return span + (unit ? ' ' + unit : '') + (range.source === 'typical' ? ' · typical' : '');
 }
+
+// ---- Range lines (VB-011): one line per parameter that leaves its range, on a fixed scale.
+
+// Where a reading sits across the lane, from -1 (far below) to 1 (far above). The range itself
+// is the band between -IN_RANGE and IN_RANGE (log-spaced when both limits are known). Outside,
+// the distance past the crossed limit saturates: half the lower limit or double the upper one
+// reaches 3/4 of the way out, so small departures take more room than large ones. The scale
+// never depends on the part of the timeline shown.
+export const IN_RANGE = 0.16;
+const outside = amount => IN_RANGE + (1 - IN_RANGE) * (1 - 2 ** (-amount / 0.5));
+export function lanePosition(value, range) {
+  if (!Number.isFinite(value) || !range) return null;
+  const {low, high} = range;
+  if (high !== null && value > high) return high > 0 ? outside(Math.log2(value / high)) : 1;
+  if (low !== null && value < low) return value > 0 ? -outside(Math.log2(low / value)) : -1;
+  if (low !== null && high !== null && low > 0 && high > low) {
+    const t = value > 0 ? Math.log(value / low) / Math.log(high / low) : 0;
+    return -IN_RANGE + 2 * IN_RANGE * Math.max(0, Math.min(1, t));
+  }
+  // One-sided range: a value at its limit sits on that line, half or double of it on the other.
+  if (high !== null) return value > 0 && high > 0 ? IN_RANGE - 2 * IN_RANGE * Math.min(1, Math.log2(high / value)) : -IN_RANGE;
+  if (low !== null) return value > 0 && low > 0 ? -IN_RANGE + 2 * IN_RANGE * Math.min(1, Math.log2(value / low)) : IN_RANGE;
+  return 0;
+}
+
+const isWeight = m => /^(body\s*)?weight$/i.test((m.metric ?? '').trim()) && /^kg$/i.test((m.unit ?? '').trim());
+const isHeight = m => /^(body\s*)?height$/i.test((m.metric ?? '').trim()) && /^cm$/i.test((m.unit ?? '').trim());
+
+// BMI for each weight in kg, from the latest height in cm on or before that weight's date.
+export function bmiReadings(facts) {
+  const heights = facts.filter(fact => fact.start).flatMap(fact => (fact.measurements ?? []).filter(m => isHeight(m) && m.value > 0)
+    .map(m => ({day: fact.start, cm: m.value}))).sort((a, b) => a.day.localeCompare(b.day));
+  if (!heights.length) return [];
+  const readings = [];
+  for (const fact of facts) {
+    if (!fact.start) continue;
+    for (const m of fact.measurements ?? []) {
+      if (!isWeight(m) || !(m.value > 0)) continue;
+      const height = heights.filter(h => h.day <= fact.start).at(-1);
+      if (!height) continue;
+      const value = Math.round(m.value / (height.cm / 100) ** 2 * 10) / 10;
+      readings.push({fact, measurement: {metric: 'BMI', raw: String(value), unit: 'kg/m²', value}, calculated: true});
+    }
+  }
+  return readings;
+}
+
+// One series per parameter that has a range: its readings in date order, each with its lane
+// position and side. Only parameters outside their range at least once are kept.
+export function rangeSeries(facts) {
+  const series = new Map();
+  const add = (fact, measurement, calculated = false) => {
+    const range = rangeFor(measurement.metric === 'BMI' && calculated ? {...measurement, unit: 'kg/m2'} : measurement);
+    const position = range && lanePosition(measurement.value, range);
+    if (position === null || position === undefined) return;
+    const key = range.name ? nameKey(range.name) : nameKey(measurement.metric);
+    if (!series.has(key)) series.set(key, {key, name: range.name ?? measurement.metric, points: []});
+    const side = measurement.value > (range.high ?? Infinity) ? 'high' : measurement.value < (range.low ?? -Infinity) ? 'low' : null;
+    series.get(key).points.push({day: fact.start, fact, measurement, range, position, side, calculated});
+  };
+  for (const fact of facts) {
+    if (!fact.start) continue;
+    for (const measurement of fact.measurements ?? []) add(fact, measurement);
+  }
+  for (const {fact, measurement} of bmiReadings(facts)) add(fact, measurement, true);
+  return [...series.values()].filter(s => s.points.some(p => p.side))
+    .map(s => ({...s, points: s.points.sort((a, b) => a.day.localeCompare(b.day))}))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}

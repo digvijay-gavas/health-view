@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {catalogueSize, describeRange, deviation, outOfRange, rangeFor} from '../src/ranges.js';
+import {IN_RANGE, bmiReadings, catalogueSize, describeRange, deviation, lanePosition, outOfRange, rangeFor, rangeSeries} from '../src/ranges.js';
 import {validateFact} from '../src/journal.js';
 
 const reading = (metric, value, unit, extra = {}) => ({metric, value, unit, raw: String(value), ...extra});
@@ -56,4 +56,43 @@ test('journal facts keep a printed reference range and stay unchanged without on
   assert.deepEqual(Object.keys(validateFact({...base, measurements: [reading('Hemoglobin', 9, 'g/dL')]}).measurements[0]),
     ['metric', 'raw', 'unit', 'value']);
   assert.throws(() => validateFact({...base, measurements: [reading('Hemoglobin', 9, 'g/dL', {low: 'twelve'})]}));
+});
+
+// Synthetic readings only.
+const dated = (start, metric, value, unit) => ({start, end: start, precision: 'day', type: 'test', title: metric, body: '', status: '',
+  dateLabel: '', source: '', origin: 'manual', measurements: [{metric, raw: String(value), unit, value}]});
+
+test('the lane scale is fixed: limits sit on the bound lines and small departures take more room than large ones', () => {
+  const range = {low: 12, high: 16};
+  assert.equal(lanePosition(12, range), -IN_RANGE);
+  assert.equal(lanePosition(16, range), IN_RANGE);
+  assert.ok(Math.abs(lanePosition(Math.sqrt(12 * 16), range)) < 1e-9, 'the log middle of the range is the centre');
+  assert.ok(Math.abs(lanePosition(32, range) - (IN_RANGE + (1 - IN_RANGE) * 0.75)) < 1e-9, 'double the upper limit is 3/4 of the way out');
+  assert.ok(lanePosition(6, range) === -lanePosition(32, range), 'half the lower limit mirrors double the upper one');
+  const first = lanePosition(17.6, range) - IN_RANGE, second = lanePosition(19.2, range) - lanePosition(17.6, range);
+  assert.ok(first > second, 'the first 10% past the limit takes more room than the next 10%');
+  assert.ok(lanePosition(1e6, range) < 1 && lanePosition(0, range) === -1);
+  assert.equal(lanePosition(15, {low: null, high: 15}), IN_RANGE);
+  assert.equal(lanePosition(Number.NaN, range), null);
+});
+
+test('range series keep one line per parameter that leaves its range, in date order, and skip those that never do', () => {
+  const facts = [dated('2026-03-01', 'Haemoglobin', 11, 'g/dL'), dated('2026-01-01', 'Hb', 13.5, 'g/dL'),
+    dated('2026-02-01', 'Platelets', 250, 'x10^3/uL'), dated('2026-05-01', 'Haemoglobin', 14, 'g/dL'),
+    {...dated('2026-04-01', 'Unknown thing', 5, 'zz')}, {...dated('2026-04-02', 'Haemoglobin', 9, 'g/dL'), start: null, end: null, precision: 'undated'}];
+  const series = rangeSeries(facts);
+  assert.deepEqual(series.map(s => s.name), ['Hemoglobin'], 'Hb and Haemoglobin are one parameter');
+  assert.deepEqual(series[0].points.map(p => [p.day, p.side]), [['2026-01-01', null], ['2026-03-01', 'low'], ['2026-05-01', null]]);
+  assert.ok(series[0].points[1].position < -IN_RANGE);
+});
+
+test('BMI comes from each weight and the latest height on or before it, and joins the lines when out of range', () => {
+  const weight = (start, kg) => ({...dated(start, 'Weight', kg, 'kg'), type: 'weight'});
+  const height = dated('2021-12-20', 'Height', 172, 'cm');
+  assert.deepEqual(bmiReadings([weight('2026-01-01', 80)]), [], 'no height, no BMI');
+  const bmi = bmiReadings([weight('2020-01-01', 70), height, weight('2026-01-01', 80), weight('2026-02-01', 70)]);
+  assert.deepEqual(bmi.map(r => [r.fact.start, r.measurement.value]), [['2026-01-01', 27], ['2026-02-01', 23.7]]);
+  const series = rangeSeries([height, weight('2026-01-01', 80), weight('2026-02-01', 70)]);
+  assert.deepEqual(series.map(s => [s.name, s.points.map(p => p.side)]), [['BMI', ['high', null]]]);
+  assert.equal(series[0].points[0].calculated, true);
 });

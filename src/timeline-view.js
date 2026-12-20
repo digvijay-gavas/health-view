@@ -1,5 +1,5 @@
 import {ROUTINE, dateFromDay, dayNumber, markers, positionOf, relativeLabel, today} from './timeline.js';
-import {describeRange, outOfRange} from './ranges.js';
+import {IN_RANGE, describeRange, rangeSeries} from './ranges.js';
 
 const inset = 22;
 const dateRange = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'});
@@ -7,6 +7,14 @@ const minSpan = 1;
 const maxSpan = 54_750;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const tickSteps = [1, 2, 3, 7, 14, 21, 30, 60, 90, 180, 365, 730, 1825, 3650, 7300, 18250];
+// A colour per parameter, in a fixed order, so a parameter keeps its colour while panning.
+const RANGE_COLOURS = ['#c0392b', '#2a6fb0', '#7b3fa0', '#c77700', '#2f7a4f', '#b03a78', '#0e7c86', '#6b5a2a'];
+const svgNode = (tag, attributes = {}, text) => {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  if (text !== undefined) element.textContent = text;
+  return element;
+};
 const make = (tag, className, text) => {
   const element = document.createElement(tag);
   element.className = className;
@@ -43,6 +51,7 @@ export class TimelineView {
 
   setFacts(facts, fit = false) {
     this.facts = facts;
+    this.series = null;
     if (fit) this.fit(false);
     else this.draw();
   }
@@ -146,27 +155,65 @@ export class TimelineView {
     document.getElementById('bands').replaceChildren(...bands);
   }
 
-  // Two lines stand for every parameter's lower and upper bound. A reading outside its range
-  // pokes out past the bound it crossed, as far as the shared log2 scale says; inside: nothing.
+  // Two lines stand for every parameter's lower and upper bound (VB-011). Each parameter that
+  // leaves its range gets one line through its readings, straight from one to the next, on a
+  // fixed scale (ranges.js: lanePosition), so the same value is always in the same place.
+  // Parameters that stay in range draw nothing: straight bound lines mean nothing to look at.
   drawRanges(start, end, length) {
-    const spikes = outOfRange(this.facts).filter(({fact}) => positionOf(fact) >= start && positionOf(fact) <= end)
-      .map(({fact, side, amount, readings}) => {
-        const spike = make('button', 'spike ' + side);
-        spike.type = 'button';
-        spike.style.setProperty('--offset', ((positionOf(fact) - start) / this.span * length + inset) + 'px');
-        // Doubling past the bound fills the lane; anything outside shows at least a sliver.
-        spike.style.setProperty('--reach', Math.max(.12, Math.min(1, amount)));
-        const text = readings.map(({measurement: m, range}) => m.metric + ' ' + [m.raw, m.unit].filter(Boolean).join(' ')
-          + (side === 'low' ? ' · low' : ' · high') + ' (range ' + describeRange(range, m.unit) + ')').join('; ');
-        spike.title = text;
-        spike.setAttribute('aria-label', text + ' · ' + relativeLabel(positionOf(fact)));
-        spike.addEventListener('click', () => {
-          if (!this.blockClick) this.onGroup({items: [fact], label: fact.title, counts: ''});
-        });
-        return spike;
-      });
     const lane = document.getElementById('ranges');
-    lane.replaceChildren(...lane.querySelectorAll('.bound'), ...spikes);
+    const vertical = this.vertical;
+    const across = vertical ? lane.clientWidth : lane.clientHeight;
+    if (!across) return;
+    this.series ??= rangeSeries(this.facts).map((series, index) => ({...series, colour: RANGE_COLOURS[index % RANGE_COLOURS.length]}));
+    const along = day => (day - start) / this.span * length;
+    // Low readings to the left (upright) or bottom (wide), high ones to the right or top.
+    const cross = position => vertical ? (position + 1) / 2 * across : (1 - position) / 2 * across;
+    const point = (a, c) => vertical ? [c, a] : [a, c];
+    const svg = svgNode('svg', {class: 'range-lines', width: vertical ? across : length, height: vertical ? length : across, 'aria-hidden': 'false'});
+    for (const position of [-IN_RANGE, IN_RANGE]) {
+      const c = cross(position);
+      const [x1, y1] = point(-inset, c), [x2, y2] = point(length + inset, c);
+      svg.append(svgNode('line', {class: 'range-bound', x1, y1, x2, y2}));
+    }
+    const hits = [];
+    for (const series of this.series) {
+      // The visible readings plus one on each side, so a line runs on past the edges.
+      const days = series.points.map(p => positionOf(p.fact));
+      const first = days.findIndex(day => day >= start), last = days.findLastIndex(day => day <= end);
+      const from = first === -1 ? days.length - 1 : Math.max(0, first - 1);
+      const to = last === -1 ? 0 : Math.min(days.length - 1, last + 1);
+      const shown = series.points.slice(from, to + 1);
+      // Drawn only where some of it (a reading, or the line to one just past an edge) is out.
+      if (!shown.some(p => p.side)) continue;
+      const coords = shown.map(p => point(along(positionOf(p.fact)), cross(p.position)));
+      svg.append(svgNode('polyline', {class: 'range-line', points: coords.map(c => c.join(',')).join(' '), stroke: series.colour}));
+      shown.forEach((p, n) => {
+        const [x, y] = coords[n];
+        if (p.side) svg.append(svgNode('circle', {class: 'range-dot', cx: x, cy: y, r: 3, fill: series.colour}));
+        const day = positionOf(p.fact);
+        if (day >= start && day <= end) hits.push({x, y, p, series});
+      });
+    }
+    for (const hit of hits) {
+      const {p, series} = hit, m = p.measurement;
+      const text = series.name + ' ' + [m.raw, m.unit].filter(Boolean).join(' ') + (p.side ? ' · ' + p.side : ' · in range')
+        + ' (range ' + describeRange(p.range, m.unit) + ')' + (p.calculated ? ' · calculated' : '');
+      const target = svgNode('circle', {class: 'range-point', cx: hit.x, cy: hit.y, r: 11, tabindex: 0, role: 'button',
+        'aria-label': text + ' · ' + relativeLabel(positionOf(p.fact))});
+      target.append(svgNode('title', {}, text));
+      const open = () => {
+        if (this.blockClick) return;
+        // Readings close to this one (any parameter) are offered together.
+        const near = hits.filter(other => Math.hypot(other.x - hit.x, other.y - hit.y) <= 16);
+        const facts = [...new Set(near.map(other => other.p.fact))];
+        const names = [...new Set(near.map(other => other.series.name))].join(', ');
+        this.onGroup(facts.length === 1 ? {items: facts, label: facts[0].title, counts: ''} : {items: facts, label: 'Readings here', counts: names});
+      };
+      target.addEventListener('click', open);
+      target.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
+      svg.append(target);
+    }
+    lane.replaceChildren(svg);
   }
 
   drawMarkers(length, vertical) {
@@ -262,7 +309,7 @@ export class TimelineView {
     if (this.pointers.size === 1) {
       this.blockClick = false;
       this.drag = {point, center: this.center};
-      if (!event.target.closest('.marker, .spike')) this.stage.setPointerCapture(event.pointerId);
+      if (!event.target.closest('.marker, .range-point')) this.stage.setPointerCapture(event.pointerId);
       return;
     }
     this.blockClick = true;
