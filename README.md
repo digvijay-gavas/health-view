@@ -77,7 +77,7 @@ runtime directory and is passed to the browser in the URL fragment as before.
 
 Health View requests full `drive` access (plus `drive.appdata`, only to move older
 journals over). Journal changes are saved as plain JSON files in `health-data`, like
-Market View's `market-data` ([ARC-0003](docs/ARC-0003.md)): they are protected by
+Market View's `market-data` (decision ARC-0003, kept privately in view-back): they are protected by
 who can open your Google Drive, not by the PIN. The PIN only unlocks the sign-in
 settings. OAuth tokens stay in the browser session.
 
@@ -88,7 +88,7 @@ Drive trash; until then the PC tools say the website needs one sign-in.
 ## PC tools (through View Back)
 
 The PC side of Health View runs inside **View Back**, the private host every *-view app
-shares on this PC (`../view-back`, see [ARC-0002](docs/ARC-0002.md)). View Back owns the
+shares on this PC (`../view-back`; decision ARC-0002, kept privately there). View Back owns the
 one Google login (the published "view-back" Desktop app, so it does not expire), the
 admin page and the scheduled task; this repo brings only its module
 (`view-back.module.mjs`). Its page in View Back Admin is described as data in
