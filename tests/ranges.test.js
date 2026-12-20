@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {IN_RANGE, bmiReadings, catalogueSize, describeRange, deviation, lanePosition, outOfRange, rangeFor, rangeSeries} from '../src/ranges.js';
+import {IN_RANGE, bmiReadings, catalogueSize, describeRange, deviation, lanePosition, outOfRange, outsideStretches, rangeFor, rangeSeries} from '../src/ranges.js';
 import {validateFact} from '../src/journal.js';
 
 const reading = (metric, value, unit, extra = {}) => ({metric, value, unit, raw: String(value), ...extra});
@@ -95,4 +95,21 @@ test('BMI comes from each weight and the latest height on or before it, and join
   const series = rangeSeries([height, weight('2026-01-01', 80), weight('2026-02-01', 70)]);
   assert.deepEqual(series.map(s => [s.name, s.points.map(p => p.side)]), [['BMI', ['high', null]]]);
   assert.equal(series[0].points[0].calculated, true);
+});
+
+test('lines are drawn only while out of range: cut at the bound, restarted when it leaves again, held level to today', () => {
+  const B = IN_RANGE, p = (day, position) => ({day, position});
+  const round = list => list.map(s => s.map(v => [Math.round(v.day * 100) / 100, Math.round(v.position * 1000) / 1000]));
+  // in → out → out → in → in → out (last): two stretches, the last held to day 100.
+  const s = outsideStretches([p(0, 0), p(10, 0.5), p(20, 0.6), p(30, 0), p(40, 0.1), p(50, 0.4)], 100);
+  assert.deepEqual(round(s), [
+    [[0 + 10 * (B - 0) / 0.5, B], [10, 0.5], [20, 0.6], [20 + 10 * (B - 0.6) / (0 - 0.6), B]],
+    [[40 + 10 * (B - 0.1) / (0.4 - 0.1), B], [50, 0.4], [100, 0.4]],
+  ].map(x => x.map(([d, q]) => [Math.round(d * 100) / 100, Math.round(q * 1000) / 1000])));
+  // High straight to low: two stretches, the band itself never drawn.
+  const across = outsideStretches([p(0, 0.5), p(10, -0.5)], 10);
+  assert.equal(across.length, 2);
+  assert.ok(across.every(stretch => stretch.every(v => Math.abs(v.position) >= B - 1e-9)));
+  // Always inside: nothing.
+  assert.deepEqual(outsideStretches([p(0, 0), p(5, 0.1)], 10), []);
 });

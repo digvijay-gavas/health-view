@@ -126,6 +126,17 @@
     </article>
   </dialog>
 
+  <dialog id="param-dialog" aria-labelledby="param-heading">
+    <div class="dialog-head"><h2 id="param-heading">Readings</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <div id="param-choices" class="param-choices" hidden></div>
+    <div id="param-view" hidden>
+      <p id="param-summary"></p>
+      <div id="param-chart"></div>
+      <p id="param-range" class="muted"></p>
+      <button id="param-open" type="button">Open the report</button>
+    </div>
+  </dialog>
+
   <dialog id="import-dialog" aria-labelledby="import-heading">
     <div class="dialog-head"><h2 id="import-heading">Import</h2><button type="button" data-close aria-label="Close">×</button></div>
     <form id="import-form">

@@ -137,7 +137,11 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
     store.set('pc-batch', {id: 'pc-batch', name: 'health-view-journal-v2-pc-batch.json', parents: ['fixture'], properties: {}, content: {version: 1, kind: 'health.journal', mode: 'delta',
       operations: [{id: 'pc-op-1', factId: 'pc-fact-1', changedAt: '2026-12-20T21:00:00.000Z', previous: null, fact: {type: 'consultation', title: 'Synthetic clinic visit',
         body: '', start: '2026-11-10', end: '2026-11-10', precision: 'day', dateLabel: '', status: 'Reported', source: 'Inbox note', origin: 'extraction',
-        upload: upload.id, verification: 'unverified', measurements: []}}]}});
+        upload: upload.id, verification: 'unverified', measurements: []}},
+      // Synthetic lab readings outside their range (VB-012): two parameters on the same day.
+      {id: 'pc-op-2', factId: 'pc-fact-2', changedAt: '2026-12-20T21:00:00.000Z', previous: null, fact: {type: 'test', title: 'Synthetic blood test',
+        body: '', start: '2026-11-18', end: '2026-11-18', precision: 'day', dateLabel: '', status: 'Reported', source: 'Synthetic', origin: 'extraction',
+        measurements: [{metric: 'Hemoglobin', value: 9.5, raw: '9.5', unit: 'g/dL'}, {metric: 'Ferritin', value: 6, raw: '6', unit: 'ng/mL'}]}}]}});
     store.set('skills-folder', {id: 'skills-folder', name: 'skills', mimeType: 'application/vnd.google-apps.folder', parents: ['fixture'], properties: {}});
     store.set('change-1', {id: 'change-1', name: 'demo-note--20261220-210000-abcd.json', parents: ['skills-folder'], properties: {healthViewSkill: 'proposed'},
       content: {version: 1, skill: 'demo-note', id: '20261220-210000-abcd', title: 'Synthetic clinic notes', recognise: 'A short note', reason: 'New kind', from: '', at: '', text: 'Synthetic rule.'}});
@@ -161,6 +165,17 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
     await page.getByRole('button', {name: 'Looks right'}).click();
     await page.getByText('Checked.').waitFor();
     assert.equal(await page.locator('.marker.unverified').count(), 0);
+    // The range lane (VB-012): the in-range band is filled; two readings on the same day offer a
+    // choice of parameter, and the chosen one opens its own graph with the reading marked.
+    assert.equal(await page.locator('#ranges .range-band').count(), 1);
+    assert.ok(await page.locator('#ranges .range-line').count() >= 2);
+    await page.locator('#ranges .range-point').first().click();
+    await page.getByText('Which parameter?').waitFor();
+    assert.equal(await page.locator('#param-choices button').count(), 2);
+    await page.locator('#param-choices button', {hasText: 'Hemoglobin'}).click();
+    await page.locator('#param-chart svg .selected').waitFor();
+    assert.match(await page.locator('#param-summary').textContent(), /Hemoglobin 9\.5 g\/dL · low/);
+    await page.locator('#param-dialog').getByRole('button', {name: 'Close'}).click();
     assert.equal(await page.locator('body').getAttribute('data-orientation'), 'horizontal');
     await timeline.focus();
     await page.keyboard.press('-');

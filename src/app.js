@@ -3,6 +3,7 @@ import {dateWindow, deltaSince, importedOperations, journal, materialize, overla
 import {JournalDrive, scope} from './journal-drive.js';
 import {InboxDrive, folderLink, isUploadId} from './inbox.js';
 import {SkillDrive} from './skill-drive.js';
+import {describeDay, parameterChart} from './param-chart.js';
 import {validDate} from './model.js';
 import {dateFromDay, dayLabel, dayNumber, describeGroup, positionOf, today} from './timeline.js';
 import {TimelineView} from './timeline-view.js';
@@ -37,6 +38,7 @@ if (previewKey) history.replaceState(null, '', location.pathname + location.sear
 const timeline = new TimelineView({
   stage: byId('timeline'), output: byId('viewport'),
   onGroup: group => showGroup(group.items, group.label, group.counts, group.episodes),
+  onParameter: choices => showParameters(choices),
 });
 const notice = text => { byId('notice').textContent = text; };
 const authStatus = text => { byId('auth-status').textContent = text; };
@@ -124,6 +126,41 @@ function showFact(fact) {
     node('dt', measurement.metric), node('dd', [measurement.raw, measurement.unit].filter(Boolean).join(' ') + rangeNote(measurement)),
   ]));
   byId('fact-details').hidden = false;
+}
+
+// The range lane (VB-012): one reading opens its parameter's graph; several close together
+// are offered as a list first, nearest first.
+const reading = ({series, point}) => series.name + ' ' + [point.measurement.raw, point.measurement.unit].filter(Boolean).join(' ');
+function showParameters(choices) {
+  if (!choices.length) return;
+  const list = byId('param-choices');
+  list.hidden = choices.length === 1;
+  byId('param-view').hidden = true;
+  if (choices.length === 1) showParameter(choices[0]);
+  else {
+    byId('param-heading').textContent = 'Which parameter?';
+    list.replaceChildren(...choices.map(choice => {
+      const button = node('button');
+      button.type = 'button';
+      const swatch = node('span');
+      swatch.className = 'swatch';
+      swatch.style.background = choice.series.colour;
+      button.append(swatch, node('span', reading(choice) + ' · ' + choice.point.side + ' · ' + describeDay(positionOf(choice.point.fact))));
+      button.addEventListener('click', () => { list.hidden = true; showParameter(choice); });
+      return button;
+    }));
+  }
+  open('param-dialog');
+}
+function showParameter({series, point}) {
+  byId('param-heading').textContent = series.name;
+  byId('param-summary').textContent = reading({series, point}) + ' · ' + (point.side ? point.side : 'in range') + ' · '
+    + describeDay(positionOf(point.fact)) + (point.calculated ? ' · calculated from weight and height' : '');
+  byId('param-chart').replaceChildren(parameterChart(series, point));
+  byId('param-range').textContent = 'Range ' + describeRange(point.range, point.measurement.unit) + ' · ' + series.points.length
+    + (series.points.length === 1 ? ' reading' : ' readings');
+  byId('param-open').onclick = () => { byId('param-dialog').close(); showGroup([point.fact], point.fact.title); };
+  byId('param-view').hidden = false;
 }
 
 const factForm = byId('fact-form');

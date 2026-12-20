@@ -1,5 +1,5 @@
 import {ROUTINE, dateFromDay, dayNumber, markers, positionOf, relativeLabel, today} from './timeline.js';
-import {IN_RANGE, describeRange, rangeSeries} from './ranges.js';
+import {IN_RANGE, describeRange, outsideStretches, rangeSeries} from './ranges.js';
 
 const inset = 22;
 const dateRange = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'});
@@ -8,7 +8,7 @@ const maxSpan = 54_750;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const tickSteps = [1, 2, 3, 7, 14, 21, 30, 60, 90, 180, 365, 730, 1825, 3650, 7300, 18250];
 // A colour per parameter, in a fixed order, so a parameter keeps its colour while panning.
-const RANGE_COLOURS = ['#c0392b', '#2a6fb0', '#7b3fa0', '#c77700', '#2f7a4f', '#b03a78', '#0e7c86', '#6b5a2a'];
+const RANGE_COLOURS = ['#c0392b', '#2a6fb0', '#7b3fa0', '#c77700', '#2f7a4f', '#b03a78', '#0e7c86', '#6b5a2a', '#283593', '#9e9d24', '#455a64', '#d81b60'];
 const svgNode = (tag, attributes = {}, text) => {
   const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
@@ -23,10 +23,11 @@ const make = (tag, className, text) => {
 };
 
 export class TimelineView {
-  constructor({stage, output, onGroup}) {
+  constructor({stage, output, onGroup, onParameter}) {
     this.stage = stage;
     this.output = output;
     this.onGroup = onGroup;
+    this.onParameter = onParameter;
     this.orientation = matchMedia('(orientation: portrait)');
     this.reduced = matchMedia('(prefers-reduced-motion: reduce)');
     this.center = today() - 27;
@@ -155,10 +156,11 @@ export class TimelineView {
     document.getElementById('bands').replaceChildren(...bands);
   }
 
-  // Two lines stand for every parameter's lower and upper bound (VB-011). Each parameter that
-  // leaves its range gets one line through its readings, straight from one to the next, on a
-  // fixed scale (ranges.js: lanePosition), so the same value is always in the same place.
-  // Parameters that stay in range draw nothing: straight bound lines mean nothing to look at.
+  // The range lane (VB-011, VB-012): a filled band between two bound lines stands for every
+  // parameter's range. A parameter is drawn only while it is outside: its line is cut where it
+  // crosses a bound and restarts when it leaves again, and a last reading still outside is held
+  // level up to today. So at any moment only the parameters out of range at that time show.
+  // Tapping a reading opens that parameter's graph; readings close together offer a choice.
   drawRanges(start, end, length) {
     const lane = document.getElementById('ranges');
     const vertical = this.vertical;
@@ -169,45 +171,45 @@ export class TimelineView {
     // Low readings to the left (upright) or bottom (wide), high ones to the right or top.
     const cross = position => vertical ? (position + 1) / 2 * across : (1 - position) / 2 * across;
     const point = (a, c) => vertical ? [c, a] : [a, c];
-    const svg = svgNode('svg', {class: 'range-lines', width: vertical ? across : length, height: vertical ? length : across, 'aria-hidden': 'false'});
-    for (const position of [-IN_RANGE, IN_RANGE]) {
-      const c = cross(position);
+    const svg = svgNode('svg', {class: 'range-lines', width: vertical ? across : length, height: vertical ? length : across});
+    const [b1, b2] = [cross(-IN_RANGE), cross(IN_RANGE)];
+    const [bx, by] = point(-inset, Math.min(b1, b2)), [bw, bh] = vertical ? [Math.abs(b2 - b1), length + inset * 2] : [length + inset * 2, Math.abs(b2 - b1)];
+    svg.append(svgNode('rect', {class: 'range-band', x: bx, y: by, width: bw, height: bh}));
+    for (const c of [b1, b2]) {
       const [x1, y1] = point(-inset, c), [x2, y2] = point(length + inset, c);
       svg.append(svgNode('line', {class: 'range-bound', x1, y1, x2, y2}));
     }
-    const hits = [];
+    const now = today() + 1, hits = [];
     for (const series of this.series) {
-      // The visible readings plus one on each side, so a line runs on past the edges.
-      const days = series.points.map(p => positionOf(p.fact));
-      const first = days.findIndex(day => day >= start), last = days.findLastIndex(day => day <= end);
-      const from = first === -1 ? days.length - 1 : Math.max(0, first - 1);
-      const to = last === -1 ? 0 : Math.min(days.length - 1, last + 1);
-      const shown = series.points.slice(from, to + 1);
-      // Drawn only where some of it (a reading, or the line to one just past an edge) is out.
-      if (!shown.some(p => p.side)) continue;
-      const coords = shown.map(p => point(along(positionOf(p.fact)), cross(p.position)));
-      svg.append(svgNode('polyline', {class: 'range-line', points: coords.map(c => c.join(',')).join(' '), stroke: series.colour}));
-      shown.forEach((p, n) => {
-        const [x, y] = coords[n];
-        if (p.side) svg.append(svgNode('circle', {class: 'range-dot', cx: x, cy: y, r: 3, fill: series.colour}));
-        const day = positionOf(p.fact);
-        if (day >= start && day <= end) hits.push({x, y, p, series});
-      });
+      const points = series.points.map(p => ({...p, day: positionOf(p.fact)}));
+      for (const stretch of outsideStretches(points, now)) {
+        if (stretch.at(-1).day < start || stretch[0].day > end) continue;
+        svg.append(svgNode('polyline', {class: 'range-line', stroke: series.colour,
+          points: stretch.map(v => point(along(v.day), cross(v.position)).join(',')).join(' ')}));
+      }
+      for (const p of points) {
+        if (!p.side || p.day < start || p.day > end) continue;
+        const [x, y] = point(along(p.day), cross(p.position));
+        svg.append(svgNode('circle', {class: 'range-dot', cx: x, cy: y, r: 3.5, fill: series.colour}));
+        hits.push({x, y, p, series});
+      }
     }
     for (const hit of hits) {
       const {p, series} = hit, m = p.measurement;
-      const text = series.name + ' ' + [m.raw, m.unit].filter(Boolean).join(' ') + (p.side ? ' · ' + p.side : ' · in range')
-        + ' (range ' + describeRange(p.range, m.unit) + ')' + (p.calculated ? ' · calculated' : '');
-      const target = svgNode('circle', {class: 'range-point', cx: hit.x, cy: hit.y, r: 11, tabindex: 0, role: 'button',
-        'aria-label': text + ' · ' + relativeLabel(positionOf(p.fact))});
+      const text = series.name + ' ' + [m.raw, m.unit].filter(Boolean).join(' ') + ' · ' + p.side + ' (range ' + describeRange(p.range, m.unit) + ')'
+        + (p.calculated ? ' · calculated' : '');
+      const target = svgNode('circle', {class: 'range-point', cx: hit.x, cy: hit.y, r: 12, tabindex: 0, role: 'button',
+        'aria-label': text + ' · ' + relativeLabel(p.day)});
       target.append(svgNode('title', {}, text));
       const open = () => {
         if (this.blockClick) return;
-        // Readings close to this one (any parameter) are offered together.
-        const near = hits.filter(other => Math.hypot(other.x - hit.x, other.y - hit.y) <= 16);
-        const facts = [...new Set(near.map(other => other.p.fact))];
-        const names = [...new Set(near.map(other => other.series.name))].join(', ');
-        this.onGroup(facts.length === 1 ? {items: facts, label: facts[0].title, counts: ''} : {items: facts, label: 'Readings here', counts: names});
+        // Readings within a finger's reach of this one, nearest first: one opens its graph, several offer a choice.
+        const near = hits.filter(other => Math.hypot(other.x - hit.x, other.y - hit.y) <= 22)
+          .sort((a, b) => Math.hypot(a.x - hit.x, a.y - hit.y) - Math.hypot(b.x - hit.x, b.y - hit.y));
+        // One entry per parameter, at its reading nearest the tap.
+        const seen = new Set(), choices = [];
+        for (const {p, series} of near) if (!seen.has(series)) { seen.add(series); choices.push({series, point: p}); }
+        this.onParameter?.(choices);
       };
       target.addEventListener('click', open);
       target.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });

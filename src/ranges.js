@@ -273,3 +273,34 @@ export function rangeSeries(facts) {
     .map(s => ({...s, points: s.points.sort((a, b) => a.day.localeCompare(b.day))}))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
+
+// The out-of-range stretches of one series, as polylines of {day, position} (VB-012). A line is
+// drawn only while the parameter is outside its range: between two readings it is cut where it
+// crosses a bound, so it stops when the value comes back in and starts again when it leaves.
+// After the last reading, a value still outside stays drawn, level, up to `until` (today).
+// points: [{day, position, …}] in date order; returns [[{day, position}, …], …].
+export function outsideStretches(points, until) {
+  const stretches = [];
+  let open = null;
+  const outside = position => Math.abs(position) > IN_RANGE;
+  const push = vertex => { open ??= []; open.push(vertex); };
+  const close = () => { if (open?.length) stretches.push(open); open = null; };
+  // Where the straight line from a to b crosses the bound at `level`.
+  const cross = (a, b, level) => ({day: a.day + (b.day - a.day) * (level - a.position) / (b.position - a.position), position: level});
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i], b = points[i + 1];
+    if (outside(a.position)) push({day: a.day, position: a.position});
+    if (!b) break;
+    const levels = [];
+    // Leaving a's side, then entering b's side, in order along the line.
+    if (outside(a.position)) levels.push(Math.sign(a.position) * IN_RANGE);
+    if (outside(b.position)) levels.push(Math.sign(b.position) * IN_RANGE);
+    if (outside(a.position) && outside(b.position) && Math.sign(a.position) === Math.sign(b.position)) continue; // stays out: one stretch
+    if (outside(a.position)) { push(cross(a, b, levels[0])); close(); }
+    if (outside(b.position)) push(cross(a, b, levels.at(-1)));
+  }
+  const last = points.at(-1);
+  if (open && last && outside(last.position) && until > last.day) push({day: until, position: last.position});
+  close();
+  return stretches;
+}
