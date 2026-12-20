@@ -31,7 +31,10 @@ const base64 = bytes => Buffer.from(bytes).toString('base64');
 const safeError = error => String(error?.message ?? error).slice(0, 300);
 
 // Reads every waiting upload once. Returns counts only (no health content).
-export async function processInbox({token, model = defaultModel, executable, cwd, fetcher, extract = extractFacts,
+// The day part of an ISO time, or null.
+const validDay = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d/.test(value) ? value.slice(0, 10) : null;
+
+export async function processInbox({token, model = defaultModel, instructions = '', executable, cwd, fetcher, extract = extractFacts,
   pc = hostname(), now = () => new Date(), signal} = {}) {
   if (!isModel(model)) throw new Error('INVALID_MODEL');
   const journal = new JournalDrive(token, null, fetcher, {appData: false});
@@ -51,7 +54,7 @@ export async function processInbox({token, model = defaultModel, executable, cwd
         if (!original || original.size > maxUpload) throw new Error('The uploaded file is missing or too large.');
         attachment = {name: note.file.name, content: base64(await inbox.bytes(original.id))};
       }
-      const facts = await extract({description: note.note, date: note.date, attachment}, {executable: executable ?? findClaude(), cwd, model, signal});
+      const facts = await extract({description: note.note, date: note.date, uploaded: validDay(note.uploadedAt), instructions, attachment}, {executable: executable ?? findClaude(), cwd, model, signal});
       await inbox.propose(item.id, {...base, processedAt: now().toISOString(), facts});
       counts.proposed++;
     } catch (error) {

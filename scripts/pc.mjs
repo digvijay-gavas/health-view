@@ -90,8 +90,8 @@ const ACTIONS = {
 // The daily run and "Process inbox now" (declared in view-back.module.mjs). Returns counts only.
 export async function runInbox(ctx, {process = processInbox} = {}) {
   const {token} = await pcAccount(ctx);
-  const {model} = await ctx.settings.read();
-  return process({token, model, cwd: tmpdir()});
+  const {model, instructions} = await ctx.settings.read();
+  return process({token, model, instructions, cwd: tmpdir()});
 }
 
 export function healthAdmin(ctx, service = new HealthPC(ctx)) {

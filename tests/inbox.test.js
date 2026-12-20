@@ -94,12 +94,13 @@ test('an upload waits in health-data/inbox, the PC proposes facts with where and
       dateLabel: '', status: 'Reported', origin: 'extraction', source: body.attachment.name,
       measurements: [{metric: 'Example', raw: '12', unit: 'U/L', value: 12, low: 5, high: 40}]})];
   };
-  const counts = await processInbox({token: 'fake-token', fetcher: drive.fetcher, extract, model: 'sonnet', executable: 'C:/fake/claude.exe',
+  const counts = await processInbox({token: 'fake-token', fetcher: drive.fetcher, extract, model: 'sonnet', instructions: 'Synthetic rule', executable: 'C:/fake/claude.exe',
     pc: 'SYNTHETIC-PC', now: () => new Date('2026-12-20T21:00:00Z')});
   assert.deepEqual(counts, {waiting: 2, proposed: 1, failed: 1});
   assert.deepEqual(seen.map(s => [s.description, s.date, s.attachment?.name ?? null, s.model]),
     [['Synthetic lab visit', '2026-11-03', 'synthetic-report.pdf', 'sonnet'], ['Synthetic note only', null, null, 'sonnet']]);
   assert.deepEqual(seen[0].attachment.bytes, pdf);
+  assert.deepEqual(seen.map(s => [s.instructions, /^\d{4}-\d\d-\d\d$/.test(s.uploaded)]), [['Synthetic rule', true], ['Synthetic rule', true]]);
   // Processed once: a second run finds nothing waiting.
   assert.deepEqual(await processInbox({token: 'fake-token', fetcher: drive.fetcher, extract, executable: 'C:/fake/claude.exe'}), {waiting: 0, proposed: 0, failed: 0});
   await assert.rejects(processInbox({token: 'fake-token', fetcher: drive.fetcher, extract, model: 'sonnet; rm'}), /INVALID_MODEL/);

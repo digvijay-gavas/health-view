@@ -15,7 +15,9 @@ export const module = {
   },
   settings: [{id: 'model', label: 'Claude model for the inbox', type: 'select', default: 'sonnet',
     options: [{value: 'sonnet', label: 'Sonnet (default)'}, {value: 'opus', label: 'Opus'}, {value: 'haiku', label: 'Haiku'}],
-    hint: 'Used with your Claude Code login on this PC.'}],
+    hint: 'Used with your Claude Code login on this PC.'},
+    {id: 'instructions', label: 'Standing instructions for Claude', type: 'textarea',
+      hint: 'Your own rules for reading uploads (dates, units, corrections). Kept sealed on this PC and sent with every upload.'}],
   // The Market View PIN unlocks the website's sign-in settings; the developer viewer types it into
   // the website's PIN screen. The journal itself needs no PIN (ARC-0003).
   secrets: [{id: 'pin', label: 'PIN for the local viewer', pattern: '[0-9]{4,12}', inputmode: 'numeric', maxlength: 12,
