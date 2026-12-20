@@ -28,7 +28,8 @@ export function validateFact(fact) {
   if (!fact || !validWindow(fact) || !typeSet.has(fact.type) || !requiredText(fact.title, 240) ||
       !optionalText(fact.body, 100_000) || !optionalText(fact.status, 160) || !optionalText(fact.dateLabel, 240) ||
       !optionalText(fact.source, 300) || !['manual', 'markdown', 'snapshot', 'extraction'].includes(fact.origin) ||
-      !Array.isArray(fact.measurements) || fact.measurements.length > 250) {
+      !Array.isArray(fact.measurements) || fact.measurements.length > 250 ||
+      (fact.upload !== undefined && fact.upload !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(fact.upload))) {
     throw new Error('A fact has an invalid date, category or description.');
   }
   for (const m of fact.measurements) {
@@ -36,8 +37,10 @@ export function validateFact(fact) {
         (m.value !== null && !Number.isFinite(m.value)) ||
         [m.low, m.high].some(bound => bound !== undefined && bound !== null && !Number.isFinite(bound))) throw new Error('A measurement is invalid.');
   }
-  const {start, end, precision, type, title, body, status, dateLabel, source, origin, measurements} = fact;
+  const {start, end, precision, type, title, body, status, dateLabel, source, origin, measurements, upload} = fact;
   return {start, end, precision, type, title, body, status, dateLabel, source, origin,
+    // The inbox upload a fact was made from (its Drive folder id), kept only when present.
+    ...(upload && {upload}),
     // A reference range printed with the result is kept only when present, so older facts are unchanged.
     measurements: measurements.map(({metric, raw, unit, value, low = null, high = null}) => ({metric, raw, unit, value,
       ...(Number.isFinite(low) && {low}), ...(Number.isFinite(high) && {high})}))};

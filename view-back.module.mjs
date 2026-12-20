@@ -1,10 +1,21 @@
 // Health View's part of View Back (the shared PC host, ../view-back). Mostly declarations: View Back
-// keeps the PIN sealed, runs the developer viewer and draws their sections; this module adds only
-// the journal check (scripts/pc.mjs). Code loads only when used, so registering never pulls it in.
+// keeps the PIN sealed, runs the inbox once a day, keeps the model choice, runs the developer viewer
+// and draws their sections; this module adds the journal check and the inbox work (scripts/pc.mjs).
+// Code loads only when used, so registering never pulls it in.
 export const module = {
   name: 'health-view',
   title: 'Health View',
   async admin(ctx) { return (await import('./scripts/pc.mjs')).healthAdmin(ctx); },
+  // The inbox (VB-002): uploads from the website are read by Claude Code on this PC once a day,
+  // or when "Process inbox now" is pressed; proposals wait on the website for review.
+  schedule: {
+    daily: '21:00', title: 'Inbox processing', runLabel: 'Process inbox now',
+    text: 'Reads new uploads from the Health View inbox with Claude Code on this PC and writes proposed facts beside them. Nothing is added to the timeline until you review it on the website.',
+    async run(ctx) { return (await import('./scripts/pc.mjs')).runInbox(ctx); },
+  },
+  settings: [{id: 'model', label: 'Claude model for the inbox', type: 'select', default: 'sonnet',
+    options: [{value: 'sonnet', label: 'Sonnet (default)'}, {value: 'opus', label: 'Opus'}, {value: 'haiku', label: 'Haiku'}],
+    hint: 'Used with your Claude Code login on this PC.'}],
   // The Market View PIN unlocks the website's sign-in settings; the developer viewer types it into
   // the website's PIN screen. The journal itself needs no PIN (ARC-0003).
   secrets: [{id: 'pin', label: 'PIN for the local viewer', pattern: '[0-9]{4,12}', inputmode: 'numeric', maxlength: 12,

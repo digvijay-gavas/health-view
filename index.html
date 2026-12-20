@@ -37,7 +37,7 @@
       <header class="timeline-head">
         <div class="timeline-heading">
           <h1 id="timeline-title" tabindex="-1">Health timeline</h1>
-          <p class="heading-meta"><output id="viewport"></output><button type="button" id="undated" class="chip" hidden></button></p>
+          <p class="heading-meta"><output id="viewport"></output><button type="button" id="undated" class="chip" hidden></button><button type="button" id="inbox-chip" class="chip" hidden></button></p>
         </div>
         <div class="timeline-actions">
           <details id="app-menu" class="app-menu">
@@ -45,6 +45,7 @@
               <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21"><path d="M5 6h14M5 12h14M5 18h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
             </summary>
             <div class="menu-items">
+              <button type="button" id="inbox-open">Inbox</button>
               <button type="button" id="import-open">Import</button>
               <button type="button" id="export-open">Export</button>
               <button type="button" id="fit">Fit all</button>
@@ -112,6 +113,7 @@
       <p id="detail-body" class="prose"></p>
       <dl id="detail-measurements"></dl>
       <p id="detail-source" class="muted"></p>
+      <p id="detail-upload" class="muted" hidden>From inbox upload · <a id="detail-upload-link" target="_blank" rel="noopener noreferrer">open the original in Drive</a></p>
       <button id="edit-fact" type="button">Edit fact</button>
     </article>
   </dialog>
@@ -122,18 +124,31 @@
       <label>Markdown, text or Health View JSON<input id="import" type="file" required accept=".md,.txt,.json,text/plain,text/markdown,application/json"></label>
       <button type="submit" class="primary">Import file</button>
     </form>
-    <form id="extract-form">
-      <h3>Extract from a report or photo</h3>
-      <label>Description<textarea name="description" rows="3" maxlength="12000"></textarea></label>
-      <label>Report or photo (optional)<input name="attachment" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></label>
-      <p class="muted">This sends the description and attachment to the configured Claude service. Review the extracted facts before adding them.</p>
-      <button type="submit">Send for extraction</button>
-      <button type="button" id="add-extracted" hidden>Add checked facts</button>
-      <div id="extraction-results"></div>
-    </form>
+
     <p id="import-status" role="status"></p>
   </dialog>
 
+  <dialog id="inbox-dialog" aria-labelledby="inbox-heading">
+    <div class="dialog-head"><h2 id="inbox-heading">Inbox</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <form id="inbox-form">
+      <p class="muted">Add a photo or PDF of a report, prescription or receipt, or just a note. It is saved in your health-data folder in Google Drive; your PC turns it into proposed facts (daily, or when you press “Process inbox now” there), and you review them here.</p>
+      <label>Note (optional with a file)<textarea name="note" rows="3" maxlength="12000"></textarea></label>
+      <label>Date it is about (optional)<input name="date" type="date"></label>
+      <label>Report or photo (optional)<input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"></label>
+      <button type="submit" class="primary">Add to inbox</button>
+      <p class="form-status" role="status"></p>
+    </form>
+    <h3>Waiting and to review</h3>
+    <ul id="inbox-items" class="inbox-items"></ul>
+    <div id="inbox-review" hidden>
+      <h3 id="review-title"></h3>
+      <p id="review-meta" class="muted"></p>
+      <div id="review-facts"></div>
+      <button type="button" id="review-add" class="primary">Add checked facts</button>
+      <button type="button" id="review-reject">Add none</button>
+      <p class="review-status form-status" role="status"></p>
+    </div>
+  </dialog>
   <dialog id="export-dialog" aria-labelledby="export-heading">
     <div class="dialog-head"><h2 id="export-heading">Export</h2><button type="button" data-close aria-label="Close">×</button></div>
     <form id="export-form">

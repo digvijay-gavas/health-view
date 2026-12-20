@@ -129,23 +129,24 @@ Host header and is never copied into `dist/`. It hands the saved PIN to any same
 page on its port, so run it only on your own Windows account. It is a developer tool, not
 part of what is shipped.
 
-## Report and photo extraction
+## Inbox: reports, prescriptions, receipts and notes
 
-Report extraction is opt-in on the loopback server. Install Claude Code, configure
-the CLI account permitted to process the data, and start the server with
-`HEALTH_CLAUDE_EXECUTABLE` set to the absolute path to the native Claude
-executable or its JavaScript entry point.
+In the menu, **Inbox** takes a photo or PDF (under 8 MB), a note, or both, with an optional
+date. It is saved in your Google Drive under `health-data/inbox/<upload>/`: the original
+file as uploaded and a `note.json` with what you typed and when.
 
-```powershell
-$env:HEALTH_CLAUDE_EXECUTABLE = 'C:\path\to\claude.exe'
-npm run dev
-```
+Your PC reads new uploads with Claude Code once a day (21:00 by default) or when you press
+**Process inbox now** on Health View's page in View Back Admin. The model is a setting there
+(Sonnet by default). Claude runs without tools and must answer in a fixed format. The result
+is written beside the upload as `proposal.json`, with when, on which PC and by which model it
+was read. Nothing reaches the timeline until you review it: the inbox shows what is ready,
+you check the facts to add, and the upload moves to `health-data/inbox/done/` with
+everything in it. Each added fact keeps a link to its upload, so its detail view opens the
+original in Drive. An upload Claude could not read shows why, and **Try again** sends it
+back.
 
-In **Import**, enter a description, add a PDF/JPEG/PNG/WebP file under 8 MB, or
-do both. **Send for extraction** submits the chosen material to Claude. Review
-the dates, values and statuses before checking the facts you want to add.
-Extraction returns transcribed facts for review. The source file stays out of the
-journal and Google Drive sync.
+Claude Code is found at `HEALTH_CLAUDE_EXECUTABLE`, or where it is usually installed on
+Windows.
 
 ## Verification
 

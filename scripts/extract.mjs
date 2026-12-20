@@ -23,6 +23,7 @@ const instructions = [
   'Set low and high to the reference range printed beside a result, in the same unit; use null for a side the source does not print.',
   'Do not diagnose, interpret findings, recommend treatment, or add facts absent from the source.',
   'Set both dates to null and precision to undated unless the source provides a date or a date window.',
+  'If the input has a date, the owner says the source is about that day: use it for facts the source does not date otherwise.',
   'Use ISO YYYY-MM-DD dates. Preserve uncertainty and never infer a year or an exact date.',
   'Use prescription for a medicine prescribed or recommended, and dose only for actual reported use.',
   'Keep symptoms, treatments, and test results distinct. Return at most 60 facts.',
@@ -53,7 +54,9 @@ function processResult(output) {
   return result.structured_output.facts;
 }
 
-function runClaude(executable, input, cwd, signal) {
+export const isModel = value => typeof value === 'string' && /^[a-z0-9][a-z0-9.-]{0,63}$/.test(value);
+
+function runClaude(executable, input, cwd, signal, model) {
   const jsEntry = /\.[cm]?js$/i.test(extname(executable));
   const cli = [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
@@ -61,6 +64,7 @@ function runClaude(executable, input, cwd, signal) {
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', '',
     '--disallowedTools', 'mcp__*', '--disable-slash-commands', '--no-chrome', '--max-turns', '3',
     '--system-prompt', instructions, '--json-schema', JSON.stringify(schema),
+    ...(model ? ['--model', model] : []),
   ];
   return new Promise((resolve, reject) => {
     const child = spawn(jsEntry ? process.execPath : executable, jsEntry ? [executable, ...cli] : cli,
@@ -81,13 +85,17 @@ function runClaude(executable, input, cwd, signal) {
   });
 }
 
-export async function extractFacts(body, {executable, cwd, signal, runner = runClaude}) {
+// body: {description, date?, attachment?: {name, content (base64)}}. model: a Claude Code model
+// name or alias (sonnet, opus, …); the CLI's default when omitted.
+export async function extractFacts(body, {executable, cwd, signal, model, runner = runClaude}) {
   if (!body || typeof body.description !== 'string' || body.description.length > 12_000 ||
       (!body.description.trim() && !body.attachment)) throw new ExtractionInputError('Add a description or a report.');
   if (!isAbsolute(executable)) throw new Error('Configure an absolute Claude executable path.');
-  const input = [{type: 'text', text: JSON.stringify({description: body.description})}];
+  if (model !== undefined && !isModel(model)) throw new Error('Choose a valid Claude model.');
+  if (body.date != null && !/^\d{4}-\d\d-\d\d$/.test(body.date)) throw new ExtractionInputError('The date is invalid.');
+  const input = [{type: 'text', text: JSON.stringify(body.date ? {description: body.description, date: body.date} : {description: body.description})}];
   if (body.attachment) input.push(attachmentContent(body.attachment));
-  const raw = await runner(executable, input, cwd, signal);
+  const raw = await runner(executable, input, cwd, signal, model);
   const source = body.attachment ? body.attachment.name.split(/[\\/]/).at(-1).slice(0, 300) : 'Imported description';
   return raw.map(fact => validateFact({...fact, origin: 'extraction', source}));
 }

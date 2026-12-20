@@ -43,6 +43,7 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
     }));
     let driveRequests = 0;
     let fileId = 0;
+    const store = new Map();
     await page.route('https://www.googleapis.com/**', async route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -50,16 +51,31 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
       if (request.method() === 'OPTIONS') return route.fulfill({status: 204, headers});
       assert.equal(request.headers().authorization, 'Bearer fake-token');
       driveRequests++;
+      // A small Drive: what the page creates is kept, so the inbox can be listed and reviewed.
       let response;
+      const id = url.pathname.split('/').at(-1);
       if (url.pathname.endsWith('/generateIds')) {
         response = {ids: ['fixture-' + ++fileId]};
       } else if (request.method() === 'POST') {
-        const body = request.postData();
-        const metadata = JSON.parse(body.startsWith('{') ? body : body.split('\r\n')[3]);
+        const body = request.postDataBuffer().toString('latin1');
+        const parts = body.startsWith('{') ? [body] : body.split(/\r\n--health-[^\r]+/).map(part => part.slice(part.indexOf('\r\n\r\n') + 4));
+        const metadata = JSON.parse(parts[0]);
+        store.set(metadata.id, {...metadata, parents: metadata.parents ?? ['root'], properties: {...metadata.properties},
+          content: metadata.mimeType === 'application/json' ? JSON.parse(parts[1]) : null});
         response = {id: metadata.id};
+      } else if (request.method() === 'PATCH') {
+        const file = store.get(id), body = JSON.parse(request.postData());
+        Object.assign(file.properties, body.properties ?? {});
+        if (url.searchParams.get('addParents')) file.parents = [url.searchParams.get('addParents')];
+        response = {id};
+      } else if (url.searchParams.get('alt') === 'media') {
+        response = store.get(id).content;
       } else {
         const query = url.searchParams.get('q');
-        response = {files: query.includes("name = 'health-data'") ? [{id: 'fixture', name: 'health-data', properties: {healthViewJournal: '1'}}] : []};
+        const name = /name = '([^']+)'/.exec(query)?.[1], contains = /name contains '([^']+)'/.exec(query)?.[1], parent = /'([^']+)' in parents/.exec(query)?.[1];
+        response = {files: name === 'health-data' ? [{id: 'fixture', name: 'health-data', properties: {healthViewJournal: '1'}}]
+          : [...store.values()].filter(f => (!name || f.name === name) && (!contains || f.name.includes(contains)) && (!parent || f.parents.includes(parent)))
+            .map(({content, ...file}) => ({...file, size: '100'}))};
       }
       return route.fulfill({json: response, headers});
     });
@@ -105,6 +121,34 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
     await page.locator('#import').setInputFiles({name: 'synthetic.md', mimeType: 'text/markdown', buffer: Buffer.from(source)});
     await page.getByRole('button', {name: 'Import file'}).click();
     await page.getByText('Imported 4 journal changes.').waitFor();
+    await page.getByRole('button', {name: 'Close', exact: true}).click();
+
+    // Inbox: a note goes to Drive and waits; the PC's proposal (written here as the PC would) is
+    // reviewed, and the added fact links back to its upload, which moves to inbox/done.
+    await menu.click();
+    await page.getByRole('button', {name: 'Inbox', exact: true}).click();
+    await page.getByLabel('Note (optional with a file)').fill('Synthetic clinic note');
+    await page.getByRole('button', {name: 'Add to inbox'}).click();
+    await page.getByText('Added to the inbox. Your PC will read it.').waitFor();
+    await page.getByText('Waiting for the PC').waitFor();
+    const upload = [...store.values()].find(f => f.properties?.healthViewInbox === 'waiting');
+    assert.equal([...store.values()].find(f => f.name === 'note.json' && f.parents[0] === upload.id).content.note, 'Synthetic clinic note');
+    store.set('proposal-1', {id: 'proposal-1', name: 'proposal.json', parents: [upload.id], properties: {}, content: {version: 1,
+      processedAt: '2026-12-20T21:00:00.000Z', model: 'sonnet', pc: 'SYNTHETIC-PC', facts: [{type: 'consultation', title: 'Synthetic clinic visit',
+        body: '', start: '2026-11-10', end: '2026-11-10', precision: 'day', dateLabel: '', status: 'Reported', measurements: []}]}});
+    upload.properties.healthViewInbox = 'proposed';
+    await page.getByRole('button', {name: 'Close', exact: true}).click();
+    await menu.click();
+    await page.getByRole('button', {name: 'Inbox', exact: true}).click();
+    await page.getByRole('button', {name: 'Review', exact: true}).click();
+    await page.getByText(/by sonnet on SYNTHETIC-PC/).waitFor();
+    await page.getByRole('button', {name: 'Add checked facts'}).click();
+    await page.getByText('Added 1 facts. The upload is kept in inbox/done.').waitFor();
+    assert.equal(upload.properties.healthViewInbox, 'done');
+    assert.notEqual(upload.parents[0], [...store.values()].find(f => f.name === 'inbox').parents[0]);
+    await page.getByRole('button', {name: 'Close', exact: true}).click();
+    await page.getByRole('button', {name: /Synthetic clinic visit/}).click();
+    assert.match(await page.locator('#detail-upload-link').getAttribute('href'), new RegExp('/folders/' + upload.id + '$'));
     await page.getByRole('button', {name: 'Close', exact: true}).click();
     assert.equal(await page.locator('body').getAttribute('data-orientation'), 'horizontal');
     await timeline.focus();

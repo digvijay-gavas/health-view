@@ -1,6 +1,7 @@
 import {dateWindow, deltaSince, importedOperations, journal, materialize, overlaps,
   statusFor, types, upsert, validateFact, validateOperation} from './journal.js';
 import {JournalDrive, scope} from './journal-drive.js';
+import {InboxDrive, folderLink, isUploadId} from './inbox.js';
 import {validDate} from './model.js';
 import {dateFromDay, dayLabel, dayNumber, describeGroup, positionOf, today} from './timeline.js';
 import {TimelineView} from './timeline-view.js';
@@ -21,8 +22,9 @@ let stored = new Map();
 let facts = [];
 let editable = null;
 let viewed = null;
-let extracted = [];
 let drive = null;
+let inbox = null;
+let reviewing = null;
 let syncTimer;
 let syncing = false;
 const lastExported = new Set();
@@ -116,6 +118,8 @@ function showFact(fact) {
   byId('detail-status').textContent = [dateDescription(fact), fact.status].filter(Boolean).join(' · ');
   byId('detail-body').textContent = fact.body;
   byId('detail-source').textContent = fact.source ? 'Source · ' + fact.source : '';
+  byId('detail-upload').hidden = !isUploadId(fact.upload);
+  if (isUploadId(fact.upload)) byId('detail-upload-link').href = folderLink(fact.upload);
   byId('detail-measurements').replaceChildren(...fact.measurements.flatMap(measurement => [
     node('dt', measurement.metric), node('dd', [measurement.raw, measurement.unit].filter(Boolean).join(' ') + rangeNote(measurement)),
   ]));
@@ -182,7 +186,7 @@ factForm.addEventListener('submit', event => {
     if (metric && raw) measurements.push({metric, raw, value: Number(raw), unit: factField('unit').value.trim()});
     const fact = validateFact({...dateWindow(start, end, precision), type, title, body, measurements,
       status: editable?.type === type ? editable.status : statusFor(type), dateLabel: '',
-      origin: editable?.origin ?? 'manual', source: editable?.source ?? '',
+      origin: editable?.origin ?? 'manual', source: editable?.source ?? '', upload: editable?.upload,
     });
     addOperations([upsert(fact, editable)]);
     byId('fact-dialog').close();
@@ -238,60 +242,130 @@ byId('import-form').addEventListener('submit', async event => {
   finally { button.disabled = false; }
 });
 
-const extractionForm = byId('extract-form');
-function resetExtraction() {
-  extracted = [];
-  byId('extraction-results').replaceChildren();
-  byId('add-extracted').hidden = true;
+// Inbox (VB-001..003): uploads wait in Drive for the PC; proposals are reviewed here.
+const inboxForm = byId('inbox-form');
+const inboxStatus = text => { inboxForm.querySelector('.form-status').textContent = text; };
+const reviewStatus = text => { byId('inbox-review').querySelector('.review-status').textContent = text; };
+const stateLabels = {waiting: 'Waiting for the PC', proposed: 'Ready to review', failed: 'Could not be read'};
+function inboxChip(items) {
+  const chip = byId('inbox-chip');
+  const review = items.filter(item => item.state === 'proposed').length;
+  const waiting = items.length - review;
+  chip.hidden = !items.length;
+  chip.textContent = [review && review + ' to review', waiting && waiting + ' waiting'].filter(Boolean).join(' · ');
+  chip.title = chip.ariaLabel = 'Inbox: ' + chip.textContent;
 }
-async function fileBase64(file) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return btoa(binary);
+async function loadInbox() {
+  if (!inbox) return [];
+  const session = inbox;
+  const items = await inbox.items();
+  if (session !== inbox) return [];
+  inboxChip(items);
+  byId('inbox-items').replaceChildren(...items.map(item => {
+    const row = node('li');
+    const name = node('span', item.name);
+    const state = node('span', stateLabels[item.state] ?? item.state);
+    state.className = 'inbox-state inbox-' + item.state;
+    row.append(name, state);
+    if (item.state === 'proposed') {
+      const open = node('button', 'Review');
+      open.type = 'button';
+      open.addEventListener('click', () => review(item));
+      row.append(open);
+    }
+    if (item.state === 'failed') {
+      const why = node('button', 'Why?');
+      why.type = 'button';
+      why.addEventListener('click', () => review(item));
+      const retry = node('button', 'Try again');
+      retry.type = 'button';
+      retry.addEventListener('click', async () => {
+        retry.disabled = true;
+        try { await inbox.retry(item.id); await loadInbox(); } catch (error) { inboxStatus(error.message); retry.disabled = false; }
+      });
+      row.append(why, retry);
+    }
+    return row;
+  }));
+  if (!items.length) byId('inbox-items').append(node('li', 'Nothing waiting.'));
+  return items;
 }
-extractionForm.addEventListener('submit', async event => {
-  event.preventDefault();
-  const session = drive;
-  const button = extractionForm.querySelector('button[type="submit"]');
-  const data = new FormData(extractionForm);
-  const description = String(data.get('description')).trim();
-  const file = data.get('attachment');
-  if (!description && !file.size) return importStatus('Add a description or choose a report or photo.');
-  if (file.size > 8_000_000) return importStatus('Choose an attachment under 8 MB.');
-  resetExtraction();
-  button.disabled = true;
-  importStatus('Extracting facts…');
-  try {
-    const attachment = file.size ? {name: file.name, content: await fileBase64(file)} : null;
-    const response = await fetch('./api/extract', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({description, attachment}), signal: AbortSignal.timeout(120_000),
-    });
-    const data = await response.json().catch(() => null);
-    if (!session || session !== drive) return;
-    if (!response.ok || !Array.isArray(data?.facts)) throw new Error(data?.error || 'The extraction server is unavailable.');
-    extracted = data.facts.map(validateFact);
-    byId('extraction-results').append(...extracted.map((fact, i) => {
+async function review(item) {
+  reviewStatus('');
+  const session = inbox;
+  const data = await inbox.read(item.id).catch(error => { inboxStatus(error.message); return null; });
+  if (!data || session !== inbox) return;
+  const {note, proposal} = data;
+  reviewing = {id: item.id, facts: []};
+  byId('review-title').textContent = note.file?.name ?? 'Note';
+  const when = proposal?.processedAt ? new Date(proposal.processedAt).toLocaleString() : '';
+  byId('review-meta').textContent = ['Uploaded ' + new Date(note.uploadedAt).toLocaleString(), note.note && '“' + note.note + '”',
+    when && 'read ' + when + (proposal.model ? ' by ' + proposal.model : '') + (proposal.pc ? ' on ' + proposal.pc : '')].filter(Boolean).join(' · ');
+  const container = byId('review-facts');
+  container.replaceChildren();
+  if (proposal?.error) {
+    container.append(node('p', 'The PC could not read this upload: ' + proposal.error));
+  } else {
+    const source = note.file?.name ?? 'Inbox note';
+    for (const [i, raw] of (proposal?.facts ?? []).entries()) {
+      try { reviewing.facts.push(validateFact({...raw, origin: 'extraction', source, upload: item.id})); }
+      catch { container.append(node('p', 'One proposed fact was invalid and is left out.')); continue; }
+      const fact = reviewing.facts.at(-1);
       const label = node('label');
       const checkbox = node('input');
       checkbox.type = 'checkbox';
-      checkbox.value = i;
-      const measurements = fact.measurements.map(m => m.metric + ' ' + m.raw + ' ' + m.unit).join(' · ');
-      label.append(checkbox, node('span', [fact.title, dateDescription(fact), fact.status, fact.body, measurements].filter(Boolean).join(' · ')));
-      return label;
-    }));
-    byId('add-extracted').hidden = !extracted.length;
-    importStatus(extracted.length ? 'Review the dates and values, then check the facts to add.' : 'No facts were extracted.');
-  } catch (error) { importStatus(error.message); }
+      checkbox.checked = true;
+      checkbox.value = reviewing.facts.length - 1;
+      const measurements = fact.measurements.map(m => [m.metric, m.raw, m.unit].filter(Boolean).join(' ')).join(' · ');
+      label.append(checkbox, node('span', [types[fact.type], fact.title, dateDescription(fact), fact.body, measurements].filter(Boolean).join(' · ')));
+      container.append(label);
+    }
+    if (!reviewing.facts.length) container.append(node('p', 'No facts were found in this upload.'));
+  }
+  byId('review-add').hidden = !reviewing.facts.length;
+  byId('inbox-review').hidden = false;
+  byId('inbox-review').scrollIntoView({block: 'nearest'});
+}
+async function finishReview(add) {
+  if (!reviewing || !inbox) return;
+  const items = add ? [...byId('review-facts').querySelectorAll('input:checked')].map(input => reviewing.facts[Number(input.value)]) : [];
+  if (add && !items.length) return reviewStatus('Check at least one fact, or choose Add none.');
+  const {id} = reviewing;
+  byId('review-add').disabled = byId('review-reject').disabled = true;
+  try {
+    if (items.length) addOperations(items.map(fact => upsert(fact)), true);
+    await inbox.finish(id, {added: items.length});
+    reviewing = null;
+    byId('inbox-review').hidden = true;
+    inboxStatus(items.length ? 'Added ' + items.length + ' facts. The upload is kept in inbox/done.' : 'Nothing added. The upload is kept in inbox/done.');
+    await loadInbox();
+  } catch (error) { reviewStatus(error.message); }
+  finally { byId('review-add').disabled = byId('review-reject').disabled = false; }
+}
+byId('review-add').addEventListener('click', () => finishReview(true));
+byId('review-reject').addEventListener('click', () => finishReview(false));
+async function openInbox() {
+  open('inbox-dialog');
+  byId('inbox-review').hidden = true;
+  await loadInbox().catch(error => inboxStatus(error.message));
+}
+byId('inbox-open').addEventListener('click', openInbox);
+byId('inbox-chip').addEventListener('click', openInbox);
+inboxForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!inbox) return;
+  const button = inboxForm.querySelector('button[type="submit"]');
+  const data = new FormData(inboxForm);
+  const file = data.get('file');
+  button.disabled = true;
+  inboxStatus('Saving to Google Drive…');
+  try {
+    await inbox.add({note: String(data.get('note')), date: String(data.get('date')) || null, file: file?.size ? file : null});
+    inboxForm.reset();
+    inboxStatus('Added to the inbox. Your PC will read it.');
+    await loadInbox();
+  } catch (error) { inboxStatus(error.message); }
   finally { button.disabled = false; }
-});
-byId('add-extracted').addEventListener('click', () => {
-  const items = [...byId('extraction-results').querySelectorAll('input:checked')].map(input => extracted[Number(input.value)]);
-  if (!items.length) return importStatus('Check at least one fact.');
-  addOperations(items.map(fact => upsert(fact)), true);
-  extractionForm.reset();
-  resetExtraction();
-  importStatus('Added ' + items.length + ' reviewed facts.');
 });
 
 const exportForm = byId('export-form');
@@ -402,6 +476,7 @@ async function sync() {
     for (const id of initial.keys()) pending.delete(id);
     refresh(fit);
     notice('Google Drive synced.');
+    loadInbox().catch(() => {});
     if (pending.size) scheduleSync();
   } catch (error) {
     notice(error.message);
@@ -482,6 +557,7 @@ signIn.addEventListener('click', async () => {
     authStatus('Loading your timeline…');
     const remote = await connection.sync(new Map());
     drive = connection;
+    inbox = new InboxDrive(token);
     unlocked = null;
     stored = remote;
     const folder = byId('drive-folder');
@@ -492,6 +568,7 @@ signIn.addEventListener('click', async () => {
     byId('journal').hidden = false;
     refresh(true);
     byId('timeline-title').focus();
+    inbox.open(connection.folderId).then(loadInbox).catch(error => notice(error.message));
   } catch (error) {
     authStatus(error.message);
   } finally {
@@ -506,6 +583,13 @@ byId('disconnect').addEventListener('click', () => {
   clearTimeout(syncTimer);
   if (drive) drive.clear();
   drive = null;
+  inbox = reviewing = null;
+  inboxChip([]);
+  byId('inbox-items').replaceChildren();
+  byId('review-facts').replaceChildren();
+  byId('inbox-review').hidden = true;
+  inboxForm.reset();
+  inboxStatus('');
   stored.clear();
   pending.clear();
   lastExported.clear();
@@ -517,11 +601,9 @@ byId('disconnect').addEventListener('click', () => {
   byId('group-facts').replaceChildren();
   byId('drive-folder').hidden = true;
   byId('drive-folder').removeAttribute('href');
-  byId('extract-form').reset();
   byId('import-form').reset();
   byId('export-form').reset();
   factForm.reset();
-  resetExtraction();
   importStatus('');
   notice('');
   refresh(true);

@@ -200,3 +200,13 @@ dialog input, dialog textarea, dialog select { min-width: 0; max-width: 100%; }
 #extraction-results label { display: flex; align-items: baseline; gap: .45rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #zoom-group { margin-top: .75rem; }
+
+/* Inbox (VB-001..003) */
+.inbox-items { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
+.inbox-items li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line, #d9e2dc); border-radius: 8px; }
+.inbox-items li > span:first-child { flex: 1 1 160px; overflow-wrap: anywhere; }
+.inbox-state { font-size: .82rem; color: var(--muted, #5c6b63); }
+.inbox-proposed { color: #1d6b48; font-weight: 600; }
+.inbox-failed { color: #a1452f; }
+#review-facts label { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+#review-facts label input { margin-top: 4px; }
