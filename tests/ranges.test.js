@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {IN_RANGE, bmiReadings, catalogueSize, describeRange, deviation, lanePosition, outOfRange, outsideStretches, rangeFor, rangeSeries} from '../src/ranges.js';
+import {IN_RANGE, bmiReadings, catalogueSize, describeRange, deviation, lanePosition, oneADay, outOfRange, outsideStretches, rangeFor, rangeSeries} from '../src/ranges.js';
 import {validateFact} from '../src/journal.js';
 
 const reading = (metric, value, unit, extra = {}) => ({metric, value, unit, raw: String(value), ...extra});
@@ -112,4 +112,16 @@ test('lines are drawn only while out of range: cut at the bound, restarted when 
   assert.ok(across.every(stretch => stretch.every(v => Math.abs(v.position) >= B - 1e-9)));
   // Always inside: nothing.
   assert.deepEqual(outsideStretches([p(0, 0), p(5, 0.1)], 10), []);
+});
+
+test('one reading per parameter per day: the most recently changed wins, BMI included', () => {
+  const at = (day, kg, changedAt) => ({type: 'weight', title: 'W', start: day, end: day, operation: {changedAt},
+    measurements: [{metric: 'Weight', value: kg, raw: String(kg), unit: 'kg'}]});
+  const height = {type: 'context', title: 'H', start: '2021-01-01', end: '2021-01-01', measurements: [{metric: 'Height', value: 172, raw: '172', unit: 'cm'}]};
+  const facts = [height, at('2026-11-12', 52, '2026-11-12T08:00:00Z'), at('2026-11-12', 51, '2026-12-20T21:00:00Z'), at('2026-11-13', 52, '')];
+  const bmi = rangeSeries(facts).find(s => s.name === 'BMI');
+  assert.deepEqual(bmi.points.map(p => [p.day, p.measurement.value]), [['2026-11-12', 17.2], ['2026-11-13', 17.6]]);
+  // Without change times, the later one in the journal wins.
+  const p = (day, v) => ({day, fact: {}, v});
+  assert.deepEqual(oneADay([p('a', 1), p('a', 2), p('b', 3)]).map(x => x.v), [2, 3]);
 });

@@ -6,7 +6,7 @@ import {InboxDrive, validNote} from '../src/inbox.js';
 import {materialize, upsert, validateFact} from '../src/journal.js';
 import {JournalDrive} from '../src/journal-drive.js';
 import {SkillDrive} from '../src/skill-drive.js';
-import {findClaude, processInbox, inboxCounts} from '../scripts/inbox-pc.mjs';
+import {checkFact, findClaude, processInbox, inboxCounts, sameDayFact} from '../scripts/inbox-pc.mjs';
 import {runInbox} from '../scripts/pc.mjs';
 import {resolve as resolvePath} from 'node:path';
 // An absolute path on any system; never run (a fake runner or extractor stands in).
@@ -225,4 +225,16 @@ test('Claude Code is found from the setting or the usual install places', () => 
   assert.equal(findClaude(env, path => path.replaceAll('/', '\\') === npm).replaceAll('/', '\\'), npm);
   assert.equal(findClaude({...env, HEALTH_CLAUDE_EXECUTABLE: 'D:/tools/claude.exe'}, path => path === 'D:/tools/claude.exe'), 'D:/tools/claude.exe');
   assert.throws(() => findClaude(env, () => false), /CLAUDE_NOT_FOUND/);
+});
+
+test('one value per parameter per day: a same-day reading repeats or replaces, never adds a second', () => {
+  const w = (start, kg, type = 'weight') => ({type, start, measurements: [{metric: 'Weight', value: kg, raw: String(kg), unit: 'kg'}]});
+  const journal = [w('2026-11-12', 52.2), w('2026-11-13', 52.4)];
+  assert.equal(sameDayFact(w('2026-11-14', 52), journal), null, 'a new day');
+  assert.deepEqual(sameDayFact(w('2026-11-12', 52.2), journal), {old: journal[0], same: true}, 'the same reading again');
+  assert.deepEqual(sameDayFact(w('2026-11-12', 51.9), journal), {old: journal[0], same: false}, 'a different reading that day');
+  assert.equal(sameDayFact(w('2026-11-12', 51.9, 'test'), journal), null, 'another kind of fact');
+  // The day being replaced does not count against the new reading.
+  assert.equal(checkFact(w('2026-11-12', 51.9), journal), 'same day already');
+  assert.equal(checkFact(w('2026-11-12', 51.9), journal, {replacing: journal[0]}), null);
 });

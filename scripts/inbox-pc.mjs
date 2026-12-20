@@ -47,14 +47,14 @@ const reviewed = fact => fact.verification === 'verified' || fact.verification =
 
 // The checks a fact from a trusted skill must pass to be added as trusted (PL-08). Anything else is
 // added as unverified: the owner sees it with its own dot and can verify or fix it.
-export function checkFact(fact, facts, {unclear = false} = {}) {
+export function checkFact(fact, facts, {unclear = false, replacing = null} = {}) {
   if (unclear) return 'unclear';
   if (!fact.start || fact.precision === 'undated') return 'no date';
   for (const m of fact.measurements) {
     if (m.value === null || m.value === undefined) continue;
     if (!m.unit?.trim()) return 'no unit';
     const key = m.metric.trim().toLowerCase();
-    const earlier = facts.filter(f => f.start && f.start <= fact.start).flatMap(f => f.measurements
+    const earlier = facts.filter(f => f !== replacing && f.start && f.start <= fact.start).flatMap(f => f.measurements
       .filter(x => x.metric.trim().toLowerCase() === key && x.unit === m.unit && Number.isFinite(x.value)).map(x => ({day: f.start, value: x.value})))
       .sort((a, b) => a.day.localeCompare(b.day));
     if (earlier.some(x => x.day === fact.start)) return 'same day already';
@@ -62,6 +62,24 @@ export function checkFact(fact, facts, {unclear = false} = {}) {
     if (last && last.value > 0 && (m.value / last.value > 1.3 || m.value / last.value < 1 / 1.3)) return 'far from the last value';
   }
   return null;
+}
+
+// One value per parameter per day (VB-013). Readings are day by day, not continuous monitoring:
+// a new fact whose readings are already in the journal for that day is the same as one there.
+// Returns the fact it repeats or replaces (same day, same parameters), whether its values are
+// all the same, or null when it is new for that day.
+const metricKey = m => m.metric.trim().toLowerCase();
+export function sameDayFact(fact, facts) {
+  const keys = new Set(fact.measurements.filter(m => Number.isFinite(m.value)).map(metricKey));
+  if (!fact.start || !keys.size) return null;
+  const old = facts.filter(f => f.start === fact.start && f.type === fact.type).find(f => {
+    const theirs = new Set(f.measurements.filter(m => Number.isFinite(m.value)).map(metricKey));
+    return theirs.size === keys.size && [...keys].every(k => theirs.has(k));
+  });
+  if (!old) return null;
+  const same = fact.measurements.every(m => !Number.isFinite(m.value)
+    || old.measurements.some(x => metricKey(x) === metricKey(m) && x.value === m.value && (x.unit ?? '') === (m.unit ?? '')));
+  return {old, same};
 }
 
 // Earlier inbox facts a note may correct: the latest 60 from uploads, most recent first.
@@ -78,7 +96,7 @@ export async function processInbox({token, model = defaultModel, instructions = 
   if (!isModel(model)) throw new Error('INVALID_MODEL');
   const journal = new JournalDrive(token, null, fetcher, {appData: false});
   const [folderId] = await journal.ensureFolders();
-  const counts = {waiting: 0, added: 0, unverified: 0, corrected: 0, failed: 0, learned: 0, proposed: 0, decided: 0};
+  const counts = {waiting: 0, added: 0, unverified: 0, corrected: 0, replaced: 0, repeated: 0, failed: 0, learned: 0, proposed: 0, decided: 0};
   const claude = () => executable ?? findClaude();
   let facts = materialize((await journal.load()).values());
   const memory = await readState(state);
@@ -141,11 +159,24 @@ export async function processInbox({token, model = defaultModel, instructions = 
 
       const operations = [], added = [];
       for (const raw of result.facts) {
-        const problem = skill?.trusted ? checkFact(raw, [...facts, ...added], {unclear: raw.unclear}) : 'new kind';
+        // Already there for that day with the same values: nothing to add. Different values: the
+        // new reading replaces the old one (kept in the journal's history), one value per day.
+        const repeat = sameDayFact(raw, [...facts, ...added]);
+        if (repeat?.same) { counts.repeated++; continue; }
+        const replacing = repeat?.old ?? null;
+        const problem = skill?.trusted ? checkFact(raw, [...facts, ...added], {unclear: raw.unclear, replacing}) : 'new kind';
         const fact = validateFact({...strip(raw), upload: item.id, ...(skill ? {skill: skill.name} : {}), verification: problem ? 'unverified' : 'trusted'});
-        added.push(fact);
-        operations.push(upsert(fact, null, now()));
+        if (replacing && added.includes(replacing)) {
+          // Two readings of the same day in this upload: the later one stands.
+          const at = added.indexOf(replacing);
+          added[at] = fact;
+          operations[operations.findIndex(op => op.fact === replacing)] = upsert(fact, null, now());
+        } else {
+          added.push(fact);
+          operations.push(upsert(fact, replacing, now()));
+        }
         counts[problem ? 'unverified' : 'added']++;
+        if (replacing) counts.replaced++;
       }
       // A note that says an earlier reading was wrong fixes it; the old value stays in the journal's history.
       const touched = new Set();

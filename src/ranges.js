@@ -251,6 +251,19 @@ export function bmiReadings(facts) {
   return readings;
 }
 
+// One reading per parameter per day (VB-013): readings here are day by day, not continuous
+// monitoring, so a second reading on the same day (a re-read photo, two weigh-ins) replaces the
+// first. The most recently changed one wins; without a change time, the later one in the journal.
+export function oneADay(points) {
+  const changed = p => p.fact.operation?.changedAt ?? '';
+  const byDay = new Map();
+  points.forEach((p, order) => {
+    const kept = byDay.get(p.day);
+    if (!kept || changed(p) > changed(kept.p) || (changed(p) === changed(kept.p) && order > kept.order)) byDay.set(p.day, {p, order});
+  });
+  return [...byDay.values()].map(({p}) => p).sort((a, b) => a.day.localeCompare(b.day));
+}
+
 // One series per parameter that has a range: its readings in date order, each with its lane
 // position and side. Only parameters outside their range at least once are kept.
 export function rangeSeries(facts) {
@@ -269,8 +282,7 @@ export function rangeSeries(facts) {
     for (const measurement of fact.measurements ?? []) add(fact, measurement);
   }
   for (const {fact, measurement} of bmiReadings(facts)) add(fact, measurement, true);
-  return [...series.values()].filter(s => s.points.some(p => p.side))
-    .map(s => ({...s, points: s.points.sort((a, b) => a.day.localeCompare(b.day))}))
+  return [...series.values()].map(s => ({...s, points: oneADay(s.points)})).filter(s => s.points.some(p => p.side))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
