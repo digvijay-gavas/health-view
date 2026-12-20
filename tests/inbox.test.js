@@ -8,6 +8,9 @@ import {JournalDrive} from '../src/journal-drive.js';
 import {SkillDrive} from '../src/skill-drive.js';
 import {findClaude, processInbox, inboxCounts} from '../scripts/inbox-pc.mjs';
 import {runInbox} from '../scripts/pc.mjs';
+import {resolve as resolvePath} from 'node:path';
+// An absolute path on any system; never run (a fake runner or extractor stands in).
+const FAKE_CLAUDE = resolvePath('fake-claude.exe');
 
 // A small Drive: folders and files with public properties, multipart uploads (binary kept as bytes),
 // PATCH of properties, parents and names, and the list queries the inbox uses.
@@ -107,7 +110,7 @@ test('a new kind of upload is added unverified and drafts a skill; approved from
   let next = [];
   const read = async (body, options) => { seen.push({step: 'read', skill: body.skill?.name ?? null, bytes: body.attachment && Buffer.from(body.attachment.content, 'base64'), recent: body.recent.length, model: options.model}); return next.shift(); };
   let clock = Date.parse('2026-12-20T21:00:00Z');
-  const run = () => processInbox({token: 'fake-token', fetcher: drive.fetcher, skills, state, classify, read, model: 'sonnet', executable: 'C:/fake/claude.exe',
+  const run = () => processInbox({token: 'fake-token', fetcher: drive.fetcher, skills, state, classify, read, model: 'sonnet', executable: FAKE_CLAUDE,
     pc: 'SYNTHETIC-PC', now: () => new Date(clock += 1000)});
 
   next = [{facts: [weightFact('2026-12-01', 70.2), weightFact('2026-12-02', 70.0)], corrections: [],
@@ -184,7 +187,7 @@ test('a fix by the owner drops trust and may draft a better skill', async () => 
   const skills = fakeSkills([{name: 'demo-board', title: 'Demo board', text: 'Rule.', trusted: true, accepted: 1}]), state = memoryState();
   const upload = await web.add({file: new File([png], 'board.png', {type: 'image/png'})});
   let learned = null;
-  const options = {token: 'fake-token', fetcher: drive.fetcher, skills, state, executable: 'C:/fake/claude.exe', classify: async () => 'demo-board',
+  const options = {token: 'fake-token', fetcher: drive.fetcher, skills, state, executable: FAKE_CLAUDE, classify: async () => 'demo-board',
     read: async () => ({facts: [weightFact('2026-12-01', 70.2)], corrections: [], skillChange: null}),
     learn: async input => { learned = input; return {skill: 'demo-board', title: 'Demo board', recognise: '', text: 'Better rule.', reason: 'Owner fixed a value'}; }};
   assert.equal((await processInbox(options)).added, 1);
@@ -205,7 +208,7 @@ test('a fix by the owner drops trust and may draft a better skill', async () => 
 test('the PC never starts an inbox, and the daily run uses the chosen model and View Back\'s login', async () => {
   const drive = fakeDrive();
   drive.files.set('health', {id: 'health', name: 'health-data', mimeType: folder, parents: ['root'], properties: {}, createdTime: 't0', content: null});
-  const none = await processInbox({token: 'fake-token', fetcher: drive.fetcher, executable: 'C:/fake/claude.exe'});
+  const none = await processInbox({token: 'fake-token', fetcher: drive.fetcher, executable: FAKE_CLAUDE});
   assert.equal(none.waiting, 0);
   assert.equal(drive.files.size, 1, 'nothing was created');
   assert.ok(!drive.log.some(line => line.startsWith('POST')));

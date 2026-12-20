@@ -4,6 +4,9 @@ import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {classifyUpload, extractFacts, ExtractionInputError, learnFromCorrection, readUpload, validSkillChange} from '../scripts/extract.mjs';
+import {resolve as resolvePath} from 'node:path';
+// An absolute path on any system; never run (a fake runner or extractor stands in).
+const FAKE_CLAUDE = resolvePath('fake-claude.exe');
 
 // A synthetic Claude CLI: checks what it is given and answers one fact. No real model is called.
 test('extraction sends the note, date and report to a tool-less Claude run with the chosen model, and returns reviewable facts', async () => {
@@ -50,7 +53,7 @@ const synthetic = (over = {}) => ({type: 'weight', title: 'Synthetic weight', bo
   dateLabel: '', status: '', unclear: false, measurements: [{metric: 'Weight', raw: '70.0', unit: 'kg', value: 70, low: null, high: null}], ...over});
 
 test('classify picks a known skill or "new", and skips Claude when there are no skills', async () => {
-  const cli = 'C:/fake/claude.exe', calls = [];
+  const cli = FAKE_CLAUDE, calls = [];
   const runner = async (exe, input, cwd, signal, model, options) => { calls.push({text: JSON.parse(input[0].text), schema: options.schema}); return {kind: calls.length === 1 ? 'demo-board' : 'other'}; };
   const skills = [{name: 'demo-board', title: 'Demo board', recognise: 'A synthetic board', text: 'secret rule'}];
   assert.equal(await classifyUpload({description: 'x'}, {executable: cli, skills, runner}), 'demo-board');
@@ -67,7 +70,7 @@ test('reading passes the skill and recent facts, keeps unclear, and only correct
       {factId: 'not-shown', reason: 'x', fact: synthetic()}],
     skillChange: {skill: 'Demo Board', title: 'Demo board', recognise: 'r', text: 'Better rule.', reason: 'why'}}; };
   const out = await readUpload({description: 'note', skill: {name: 'demo-board', title: 'Demo board', text: 'Rule.'},
-    recent: [{factId: 'f-1', start: '2026-11-03', type: 'weight', title: 'Synthetic weight', measurements: []}]}, {executable: 'C:/fake/claude.exe', runner});
+    recent: [{factId: 'f-1', start: '2026-11-03', type: 'weight', title: 'Synthetic weight', measurements: []}]}, {executable: FAKE_CLAUDE, runner});
   assert.deepEqual(sent.skill, {name: 'demo-board', title: 'Demo board', text: 'Rule.'});
   assert.equal(sent.recent.length, 1);
   assert.equal(out.facts[0].unclear, true);
@@ -79,7 +82,7 @@ test('reading passes the skill and recent facts, keeps unclear, and only correct
 test('learning returns an improved skill for the same name, or null', async () => {
   const skill = {name: 'demo-board', title: 'Demo board', text: 'Rule.'};
   const change = await learnFromCorrection({skill, proposed: [synthetic()], kept: [synthetic({start: '2026-11-04'})]},
-    {executable: 'C:/fake/claude.exe', runner: async () => ({skillChange: {skill: 'other', title: 'Demo board', recognise: '', text: 'Better.', reason: 'Dates were one day early'}})});
+    {executable: FAKE_CLAUDE, runner: async () => ({skillChange: {skill: 'other', title: 'Demo board', recognise: '', text: 'Better.', reason: 'Dates were one day early'}})});
   assert.deepEqual([change.skill, change.text], ['demo-board', 'Better.']);
-  assert.equal(await learnFromCorrection({skill, proposed: [], kept: []}, {executable: 'C:/fake/claude.exe', runner: async () => ({skillChange: null})}), null);
+  assert.equal(await learnFromCorrection({skill, proposed: [], kept: []}, {executable: FAKE_CLAUDE, runner: async () => ({skillChange: null})}), null);
 });
