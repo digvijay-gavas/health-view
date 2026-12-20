@@ -175,7 +175,20 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
     await page.locator('#param-choices button', {hasText: 'Hemoglobin'}).click();
     await page.locator('#param-chart svg .selected').waitFor();
     assert.match(await page.locator('#param-summary').textContent(), /Hemoglobin 9\.5 g\/dL · low/);
+    // The graph zooms and resets (VB-014).
+    await page.locator('#param-dialog').getByRole('button', {name: 'Zoom in'}).click();
+    await page.locator('#param-dialog').getByRole('button', {name: 'Whole history'}).click();
+    await page.locator('#param-chart .param-point').first().waitFor();
     await page.locator('#param-dialog').getByRole('button', {name: 'Close'}).click();
+    // Light, dark or automatic, for the whole app, remembered.
+    await menu.click();
+    await page.getByRole('button', {name: /^Theme: Auto/}).click();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light');
+    await menu.click();
+    await page.getByRole('button', {name: /^Theme: Light/}).click();
+    assert.equal(await page.evaluate(() => [getComputedStyle(document.documentElement).colorScheme, localStorage.getItem('health-view-theme')].join()), 'dark,dark');
+    await menu.click();
+    await page.getByRole('button', {name: /^Theme: Dark/}).click();
     assert.equal(await page.locator('body').getAttribute('data-orientation'), 'horizontal');
     await timeline.focus();
     await page.keyboard.press('-');

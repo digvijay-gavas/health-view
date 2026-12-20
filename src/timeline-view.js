@@ -179,13 +179,15 @@ export class TimelineView {
       const [x1, y1] = point(-inset, c), [x2, y2] = point(length + inset, c);
       svg.append(svgNode('line', {class: 'range-bound', x1, y1, x2, y2}));
     }
-    const now = today() + 1, hits = [];
+    const now = today() + 1, hits = [], lineTargets = [];
     for (const series of this.series) {
       const points = series.points.map(p => ({...p, day: positionOf(p.fact)}));
       for (const stretch of outsideStretches(points, now)) {
         if (stretch.at(-1).day < start || stretch[0].day > end) continue;
-        svg.append(svgNode('polyline', {class: 'range-line', stroke: series.colour,
-          points: stretch.map(v => point(along(v.day), cross(v.position)).join(',')).join(' ')}));
+        const drawn = stretch.map(v => point(along(v.day), cross(v.position)).join(',')).join(' ');
+        svg.append(svgNode('polyline', {class: 'range-line', stroke: series.colour, points: drawn}));
+        // A wide invisible copy, so a finger on the line opens it too (VB-014).
+        lineTargets.push({series, points, drawn});
       }
       for (const p of points) {
         if (!p.side || p.day < start || p.day > end) continue;
@@ -193,6 +195,29 @@ export class TimelineView {
         svg.append(svgNode('circle', {class: 'range-dot', cx: x, cy: y, r: 3.5, fill: series.colour}));
         hits.push({x, y, p, series});
       }
+    }
+    // A line opens its parameter at the reading nearest the tap, or offers a choice when other
+    // readings are within reach there.
+    const svgPoint = event => {
+      const box = svg.getBoundingClientRect();
+      return [event.clientX - box.left, event.clientY - box.top];
+    };
+    const near = ([x, y]) => hits.filter(h => Math.hypot(h.x - x, h.y - y) <= 22).sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
+    for (const {series, points, drawn} of lineTargets) {
+      const target = svgNode('polyline', {class: 'range-line-target', points: drawn, role: 'button', tabindex: -1,
+        'aria-label': series.name + ' line'});
+      target.addEventListener('click', event => {
+        if (this.blockClick) return;
+        const at = svgPoint(event);
+        const reachable = near(at);
+        // Readings of this line, nearest to the tap along time.
+        const along_ = vertical ? at[1] : at[0];
+        const own = points.filter(p => p.side).map(p => ({p, d: Math.abs(along(p.day) - along_)})).sort((a, b) => a.d - b.d)[0]?.p;
+        const seen = new Set([series]), choices = own ? [{series, point: own}] : [];
+        for (const h of reachable) if (!seen.has(h.series)) { seen.add(h.series); choices.push({series: h.series, point: h.p}); }
+        this.onParameter?.(choices);
+      });
+      svg.append(target);
     }
     for (const hit of hits) {
       const {p, series} = hit, m = p.measurement;
@@ -313,7 +338,7 @@ export class TimelineView {
     if (this.pointers.size === 1) {
       this.blockClick = false;
       this.drag = {point, center: this.center};
-      if (!event.target.closest('.marker, .range-point')) this.stage.setPointerCapture(event.pointerId);
+      if (!event.target.closest('.marker, .range-point, .range-line-target')) this.stage.setPointerCapture(event.pointerId);
       return;
     }
     this.blockClick = true;

@@ -11,6 +11,10 @@
   --test: light-dark(#426f94, #9ac5eb);
   --care: light-dark(#785581, #d2aadf);
   --food: light-dark(#975b43, #e6a187);
+  --range-band: light-dark(#d3ead9, #2a4a36);
+  --range-bound: light-dark(#8fb79c, #4f7a5e);
+  --range-limit: light-dark(#3f8a5a, #7fcf9c);
+  --range-limit-text: light-dark(#2f6b45, #a6e0bb);
   font: 16px/1.5 system-ui, sans-serif;
   background: var(--canvas);
   color: var(--text);
@@ -137,11 +141,12 @@ button:disabled { opacity: .55; cursor: wait; }
 /* Range lane (VB-011): two bound lines, and a line per parameter that leaves its range. */
 #ranges { position: absolute; left: 22px; right: 22px; bottom: 0; height: 6rem; pointer-events: none; }
 #ranges svg { position: absolute; inset: 0; overflow: visible; }
-.range-band { fill: var(--range-band, #e3f1e7); }
-.range-bound { stroke: var(--range-bound, #8fb79c); stroke-width: 1; }
+.range-band { fill: var(--range-band); }
+.range-bound { stroke: var(--range-bound); stroke-width: 1; }
+.range-line-target { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: pointer; }
 .range-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; opacity: .9; }
 .range-point { fill: transparent; pointer-events: all; cursor: pointer; touch-action: none; }
-.range-point:focus-visible { outline: none; stroke: var(--ink, #222); stroke-width: 2; }
+.range-point:focus-visible { outline: none; stroke: var(--text); stroke-width: 2; }
 #empty { position: absolute; inset: 60% 1rem auto; text-align: center; color: var(--muted); pointer-events: none; }
 .timeline-footer { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; min-height: .5rem; padding-right: 4.5rem; }
 
@@ -193,8 +198,8 @@ dialog input, dialog textarea, dialog select { min-width: 0; max-width: 100%; }
 .inbox-items li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line, #d9e2dc); border-radius: 8px; }
 .inbox-items li > span:first-child { flex: 1 1 160px; overflow-wrap: anywhere; }
 .inbox-state { font-size: .82rem; color: var(--muted, #5c6b63); }
-.inbox-proposed { color: #1d6b48; font-weight: 600; }
-.inbox-failed { color: #a1452f; }
+.inbox-proposed { color: light-dark(#1d6b48, #8fd3ad); font-weight: 600; }
+.inbox-failed { color: light-dark(#a1452f, #f0a38f); }
 #review-facts label { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
 #review-facts label input { margin-top: 4px; }
 
@@ -210,16 +215,20 @@ dialog input, dialog textarea, dialog select { min-width: 0; max-width: 100%; }
 
 /* A parameter's own graph (VB-012) */
 #param-chart svg { width: 100%; height: auto; display: block; }
-#param-chart .band { fill: var(--range-band, #e3f1e7); }
-#param-chart .limit { stroke: #3f8a5a; stroke-width: 1.5; stroke-dasharray: 6 3; }
-#param-chart .limit-value { fill: #2f6b45; font-weight: 600; }
-#param-chart .limit-name { fill: #2f6b45; font-size: 10px; }
+#param-chart .band { fill: var(--range-band); }
+#param-chart .limit { stroke: var(--range-limit); stroke-width: 1.5; stroke-dasharray: 6 3; }
+#param-chart .limit-value { fill: var(--range-limit-text); font-weight: 600; }
+#param-chart .limit-name { fill: var(--range-limit-text); font-size: 10px; }
 #param-chart .line { fill: none; stroke-width: 2; }
 #param-chart .axis { fill: var(--muted); font-size: 11px; }
-#param-chart .selected { stroke: var(--ink, #1d2a22); stroke-width: 2.5; }
-#param-chart .callout { font-size: 13px; font-weight: 700; fill: var(--ink, #1d2a22); paint-order: stroke; stroke: var(--canvas, #fff); stroke-width: 4px; stroke-linejoin: round; }
+#param-chart .selected { stroke: var(--text); stroke-width: 2.5; }
+#param-chart .callout { font-size: 13px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
 #param-chart .guide { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; opacity: .7; }
-#param-chart .band { fill: var(--range-band, #e3f1e7); opacity: 1; }
+
 .param-choices { display: grid; gap: .45rem; margin: .5rem 0; }
 .param-choices button { display: flex; align-items: center; gap: .55rem; text-align: left; }
 .param-choices .swatch { width: .8rem; height: .8rem; border-radius: 50%; flex: none; }
+#param-chart .param-svg { touch-action: none; cursor: grab; user-select: none; }
+#param-chart .param-point { fill: transparent; cursor: pointer; }
+.param-zoom { display: flex; gap: .4rem; margin: .4rem 0; }
+.param-zoom button { min-width: 2.6rem; }

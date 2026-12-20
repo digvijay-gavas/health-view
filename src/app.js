@@ -3,7 +3,7 @@ import {dateWindow, deltaSince, importedOperations, journal, materialize, overla
 import {JournalDrive, scope} from './journal-drive.js';
 import {InboxDrive, folderLink, isUploadId} from './inbox.js';
 import {SkillDrive} from './skill-drive.js';
-import {describeDay, parameterChart} from './param-chart.js';
+import {describeDay, mountParameterChart} from './param-chart.js';
 import {validDate} from './model.js';
 import {dateFromDay, dayLabel, dayNumber, describeGroup, positionOf, today} from './timeline.js';
 import {TimelineView} from './timeline-view.js';
@@ -154,14 +154,40 @@ function showParameters(choices) {
 }
 function showParameter({series, point}) {
   byId('param-heading').textContent = series.name;
-  byId('param-summary').textContent = reading({series, point}) + ' · ' + (point.side ? point.side : 'in range') + ' · '
-    + describeDay(positionOf(point.fact)) + (point.calculated ? ' · calculated from weight and height' : '');
-  byId('param-chart').replaceChildren(parameterChart(series, point));
-  byId('param-range').textContent = 'Range ' + describeRange(point.range, point.measurement.unit) + ' · ' + series.points.length
-    + (series.points.length === 1 ? ' reading' : ' readings');
-  byId('param-open').onclick = () => { byId('param-dialog').close(); showGroup([point.fact], point.fact.title); };
+  // Tapping another reading in the graph makes it the chosen one: its summary and report follow.
+  const describe = point => {
+    byId('param-summary').textContent = reading({series, point}) + ' · ' + (point.side ? point.side : 'in range') + ' · '
+      + describeDay(positionOf(point.fact)) + (point.calculated ? ' · calculated from weight and height' : '');
+    byId('param-range').textContent = 'Range ' + describeRange(point.range, point.measurement.unit) + ' · ' + series.points.length
+      + (series.points.length === 1 ? ' reading' : ' readings') + ' · drag to move, pinch to zoom, tap a reading to choose it';
+    byId('param-open').onclick = () => { byId('param-dialog').close(); showGroup([point.fact], point.fact.title); };
+  };
+  describe(point);
+  const chart = mountParameterChart(byId('param-chart'), series, point, {onSelect: describe});
+  byId('param-zoom-in').onclick = chart.zoomIn;
+  byId('param-zoom-out').onclick = chart.zoomOut;
+  byId('param-zoom-all').onclick = chart.reset;
   byId('param-view').hidden = false;
 }
+
+// Light, dark or automatic (follows the device) for the whole app; remembered on this device.
+const themes = ['auto', 'light', 'dark'];
+const themeNames = {auto: 'Auto', light: 'Light', dark: 'Dark'};
+function applyTheme(theme) {
+  document.documentElement.style.colorScheme = theme === 'auto' ? '' : theme;
+  document.documentElement.dataset.theme = theme;
+  byId('theme').textContent = 'Theme: ' + themeNames[theme];
+  byId('theme').setAttribute('aria-label', 'Theme: ' + themeNames[theme] + '. Change theme');
+}
+let theme = themes.includes(localStorage.getItem('health-view-theme')) ? localStorage.getItem('health-view-theme') : 'auto';
+applyTheme(theme);
+byId('theme').addEventListener('click', () => {
+  theme = themes[(themes.indexOf(theme) + 1) % themes.length];
+  // Only the theme is stored on the device, never health data; Auto stores nothing.
+  if (theme === 'auto') localStorage.removeItem('health-view-theme');
+  else localStorage.setItem('health-view-theme', theme);
+  applyTheme(theme);
+});
 
 const factForm = byId('fact-form');
 const factField = name => factForm.elements.namedItem(name);
