@@ -54,11 +54,12 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
       if (url.pathname.endsWith('/generateIds')) {
         response = {ids: ['fixture-' + ++fileId]};
       } else if (request.method() === 'POST') {
-        const metadata = JSON.parse(request.postData().split('\r\n')[3]);
+        const body = request.postData();
+        const metadata = JSON.parse(body.startsWith('{') ? body : body.split('\r\n')[3]);
         response = {id: metadata.id};
       } else {
         const query = url.searchParams.get('q');
-        response = {files: query.includes("name = 'health-data'") ? [{id: 'fixture', name: 'health-data'}] : []};
+        response = {files: query.includes("name = 'health-data'") ? [{id: 'fixture', name: 'health-data', properties: {healthViewJournal: '1'}}] : []};
       }
       return route.fulfill({json: response, headers});
     });
