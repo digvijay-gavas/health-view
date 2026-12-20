@@ -4,7 +4,7 @@ import {dateWindow, deltaSince, importedOperations, journal, materialize, readJo
 import {dayNumber, describeGroup, episodeFor, markers} from '../src/timeline.js';
 import {unlockClientId} from '../src/vault.js';
 import {JournalDrive} from '../src/journal-drive.js';
-import {publishJournal, readKeyFile} from '../scripts/publish.mjs';
+import {publishJournal, pcDrive} from '../scripts/publish.mjs';
 import {JournalCrypto} from '../src/vault.js';
 import {parseMarkdown} from '../src/model.js';
 
@@ -58,7 +58,7 @@ test('delta includes moves out of a selected range and deletions, and round-trip
   assert.equal(materialize(roundTrip.slice(0, 2))[0].start, '2026-11-05');
 });
 
-test('Market View PIN unlocks its OAuth ID and Drive creates and reuses an encrypted journal folder', async () => {
+test('Market View PIN unlocks its OAuth ID', async () => {
   const pin = '110234';
   const encoder = new TextEncoder();
   const b64 = value => Buffer.from(value).toString('base64');
@@ -72,103 +72,127 @@ test('Market View PIN unlocks its OAuth ID and Drive creates and reuses an encry
   const config = {version: 1, iterations: 600000, salt: b64(salt), iv: b64(iv), ciphertext};
   assert.equal(await unlockClientId(config, pin), clientId);
   await assert.rejects(unlockClientId(config, '0000'), /PIN/);
+});
 
-  const appFiles = new Map();
-  const journalFiles = new Map();
-  const folders = new Map();
-  let ids = 0;
-  const fetcher = async (url, options) => {
+// A small stand-in for Drive: files with parents, public `properties` and per-app private
+// `appProperties` (as in Drive, each Google app sees only its own) in two spaces, and the query
+// forms the journal uses. `fetcher` is the website's Google app, `pcFetcher` View Back's. `log`
+// records every request so tests can prove the PC never touches app data.
+function fakeDrive() {
+  const files = new Map(), log = [];
+  let ids = 0, clock = 0;
+  const add = (space, {appProperties, ...metadata}, content, app = 'web') => {
+    const file = {metadata: {...metadata, spaces: [space], size: String(JSON.stringify(content ?? {}).length), createdTime: new Date(++clock * 1000).toISOString()}, content, private: {[app]: appProperties}};
+    files.set(metadata.id, file);
+    return file;
+  };
+  const view = (file, app) => ({...file.metadata, ...(file.private[app] ? {appProperties: file.private[app]} : {})});
+  const as = app => async (url, options = {}) => {
+    log.push(String(url));
     assert.equal(options.headers.Authorization, 'Bearer fake-token');
     const space = url.searchParams.get('spaces') ?? url.searchParams.get('space');
+    if (url.pathname.endsWith('/generateIds')) return Response.json({ids: [(space === 'appDataFolder' ? 'app-' : 'id-') + ++ids]});
     if (options.method === 'POST' && url.pathname === '/drive/v3/files') {
       const body = JSON.parse(options.body);
-      assert.equal(body.name, 'health-data');
-      assert.equal(body.mimeType, 'application/vnd.google-apps.folder');
-      assert.equal(body.appProperties.healthViewJournal, '1');
-      folders.set(body.id, body);
+      add('drive', {...body, parents: ['root']}, null, app);
       return Response.json({id: body.id});
     }
     if (options.method === 'POST') {
-      assert.equal(url.searchParams.get('uploadType'), 'multipart');
-      assert.doesNotMatch(options.body, /72\.4 kg|Example tablet/);
+      assert.doesNotMatch(options.body, /72\.4 kg|Example tablet|Synthetic PC entry/);
       const sections = options.body.split('\r\n');
       const metadata = JSON.parse(sections[3]);
-      const content = JSON.parse(sections[7]);
-      if (metadata.parents[0] === 'appDataFolder') {
-        assert.equal(metadata.name, 'health-view-journal-key-v1.json');
-        assert.equal(Buffer.from(content.secret, 'base64').length, 32);
-        appFiles.set(metadata.id, {metadata: {...metadata, spaces: ['appDataFolder']}, content});
-      } else {
-        assert.deepEqual(metadata.parents, [...folders.keys()]);
-        assert.ok(appFiles.has(metadata.appProperties.healthViewKey));
-        assert.equal(content.secret, undefined);
-        assert.ok(content.ciphertext);
-        journalFiles.set(metadata.id, {metadata, content});
-      }
+      add(metadata.parents[0] === 'appDataFolder' ? 'appDataFolder' : 'drive', metadata, JSON.parse(sections[7]), app);
       return Response.json({id: metadata.id});
     }
-    if (url.pathname.endsWith('/generateIds')) {
-      assert.ok(['drive', 'appDataFolder'].includes(space));
-      return Response.json({ids: ['id-' + ++ids]});
+    if (options.method === 'PATCH') {
+      const file = files.get(url.pathname.split('/').at(-1)), body = JSON.parse(options.body);
+      assert.deepEqual(Object.keys(body), ['properties']);
+      file.metadata.properties = {...file.metadata.properties, ...body.properties};
+      return Response.json({id: file.metadata.id});
     }
     if (url.pathname !== '/drive/v3/files') {
-      const id = url.pathname.split('/').at(-1);
-      const entry = appFiles.get(id) ?? journalFiles.get(id);
-      return Response.json(url.searchParams.get('alt') === 'media' ? entry.content : entry.metadata);
+      const entry = files.get(url.pathname.split('/').at(-1));
+      if (!entry || (app !== 'web' && entry.metadata.spaces.includes('appDataFolder'))) return new Response('{}', {status: 404});
+      return Response.json(url.searchParams.get('alt') === 'media' ? entry.content : view(entry, app));
     }
-    const query = url.searchParams.get('q');
-    if (space === 'appDataFolder') {
-      assert.match(query, /name = 'health-view-journal-key-v1.json'/);
-      return Response.json({files: [...appFiles.values()].map(file => file.metadata)});
-    }
-    assert.equal(space, 'drive');
-    if (query.includes("name = 'health-data'")) {
-      assert.match(query, /'root' in parents.*healthViewJournal/);
-      return Response.json({files: [...folders.values()]});
-    }
-    assert.ok([...folders.keys()].some(id => query.includes("'" + id + "' in parents")));
-    return Response.json({files: [...journalFiles.values()].map(file => file.metadata)});
+    const q = url.searchParams.get('q');
+    const name = /name = '([^']+)'/.exec(q)?.[1], contains = /name contains '([^']+)'/.exec(q)?.[1];
+    const parent = /'([^']+)' in parents/.exec(q)?.[1];
+    assert.doesNotMatch(q, /appProperties has/);
+    const found = [...files.values()].filter(f => f.metadata.spaces.includes(space) && (app === 'web' || space !== 'appDataFolder')
+      && (!name || f.metadata.name === name) && (!contains || f.metadata.name.includes(contains)) && (!parent || f.metadata.parents?.includes(parent)));
+    return Response.json({files: found.map(f => view(f, app))});
   };
+  return {files, log, fetcher: as('web'), pcFetcher: as('pc'), add, inSpace: space => [...files.values()].filter(f => f.metadata.spaces.includes(space))};
+}
+const KEY = 'health-view-journal-key-v1.json';
+
+test('the journal key lives in health-data, so the website and the PC read the same journal', async () => {
+  const pin = '110234';
+  const drive = fakeDrive();
   const operations = await importedOperations(source, {text: true});
   const local = new Map(operations.map(op => [op.id, op]));
-  const client = new JournalDrive('fake-token', pin, fetcher);
-  await client.sync(new Map());
-  assert.equal(folders.size, 1);
-  assert.equal(appFiles.size, 0);
-  assert.deepEqual(await publishJournal(client, operations), {verified: operations.length, added: operations.length});
-  assert.equal(appFiles.size, 1);
-  assert.equal(journalFiles.size, 1);
-  const another = new JournalDrive('fake-token', pin, fetcher);
-  assert.deepEqual([...await another.sync(local)].map(([id]) => id), operations.map(op => op.id));
-  assert.equal(another.folderId, client.folderId);
-  assert.deepEqual(await publishJournal(another, operations), {verified: operations.length, added: 0});
-  assert.equal(folders.size, 1);
-  assert.equal(appFiles.size, 1);
-  assert.equal(journalFiles.size, 1);
-  const wrong = new JournalDrive('fake-token', '100234', fetcher);
-  await assert.rejects(wrong.sync(local), /decrypt/);
-  assert.equal(journalFiles.size, 1);
+  // The PC never starts a journal of its own.
+  await assert.rejects(pcDrive('fake-token', pin, drive.pcFetcher).load(), /no journal in Google Drive yet/);
+  assert.equal(drive.files.size, 0);
+  const web = new JournalDrive('fake-token', pin, drive.fetcher);
+  await web.sync(new Map());
+  assert.equal(drive.inSpace('drive').filter(f => f.metadata.name === 'health-data').length, 1);
+  assert.deepEqual(await publishJournal(web, operations), {verified: operations.length, added: operations.length});
+  const keys = drive.inSpace('drive').filter(f => f.metadata.name === KEY);
+  assert.equal(keys.length, 1);
+  assert.equal(keys[0].metadata.properties.healthViewKeyFor, keys[0].metadata.id);
+  assert.equal(Buffer.from(keys[0].content.secret, 'base64').length, 32);
+  assert.equal(drive.inSpace('appDataFolder').length, 0);
+  const batch = drive.inSpace('drive').find(f => f.metadata.name.startsWith('health-view-journal-v1-'));
+  assert.equal(batch.metadata.properties.healthViewKey, keys[0].metadata.id);
+  assert.equal(batch.content.secret, undefined);
 
-  // The PC is a separate Google app: it never opens app data, and works from the copied key.
-  const keys = await another.exportKeys();
-  assert.deepEqual(Object.keys(keys), [...appFiles.keys()]);
-  const sealed = await new JournalCrypto(pin + ':health.pc-key').encrypt({version: 1, kind: 'health.pc-key', keys});
-  const file = JSON.stringify({kind: 'health.pc-key', sealed});
-  assert.deepEqual(await readKeyFile(file, pin), keys);
-  await assert.rejects(readKeyFile(file, '100234'), /KEY_FILE_WRONG_PIN/);
-  await assert.rejects(readKeyFile('{"kind":"other"}', pin), /KEY_FILE_REQUIRED/);
-  const pcFetcher = (url, options) => {
-    assert.doesNotMatch(String(url), /appDataFolder/);
-    assert.ok(!appFiles.has(new URL(url).pathname.split('/').at(-1)));
-    return fetcher(url, options);
-  };
+  const another = new JournalDrive('fake-token', pin, drive.fetcher);
+  assert.deepEqual([...await another.sync(local)].map(([id]) => id), operations.map(op => op.id));
+  assert.deepEqual(await publishJournal(another, operations), {verified: operations.length, added: 0});
+  await assert.rejects(new JournalDrive('fake-token', '100234', drive.fetcher).sync(local), /decrypt/);
+
   const extra = await importedOperations('- 2026-11-05 | note | Synthetic PC entry', {text: true});
-  const pc = new JournalDrive('fake-token', pin, pcFetcher, {keys: await readKeyFile(file, pin)});
+  drive.log.length = 0;
+  const pc = pcDrive('fake-token', pin, drive.pcFetcher);
   assert.deepEqual(await publishJournal(pc, [...operations, ...extra]), {verified: operations.length + 1, added: 1});
-  assert.equal(journalFiles.size, 2);
-  const web = new JournalDrive('fake-token', pin, fetcher);
-  assert.ok((await web.load()).has(extra[0].id));
-  await assert.rejects(new JournalDrive('fake-token', pin, pcFetcher, {keys: {}}).load(), /does not have the journal key/);
+  assert.ok(drive.log.every(url => !url.includes('appDataFolder')));
+  assert.equal(drive.inSpace('drive').filter(f => f.metadata.name === KEY).length, 1);
+  assert.ok((await new JournalDrive('fake-token', pin, drive.fetcher).load()).has(extra[0].id));
+});
+
+test('a journal made before ARC-0002 (app-data key, private tags) moves over on the website, and only then opens on the PC', async () => {
+  const pin = '110234';
+  const drive = fakeDrive();
+  const operations = await importedOperations(source, {text: true});
+  // The journal as the website left it: folder, a key in app data, one batch that names it.
+  drive.add('drive', {id: 'folder-1', name: 'health-data', mimeType: 'application/vnd.google-apps.folder', parents: ['root'], appProperties: {healthViewJournal: '1'}});
+  const secret = Buffer.alloc(32, 7).toString('base64');
+  drive.add('appDataFolder', {id: 'app-legacy', name: KEY, parents: ['appDataFolder']}, {version: 1, secret});
+  const encrypted = await new JournalCrypto(pin + ':' + secret).encrypt(journal(operations));
+  drive.add('drive', {id: 'batch-1', name: 'health-view-journal-v1-batch-1.json', parents: ['folder-1'], appProperties: {healthViewKey: 'app-legacy'}}, encrypted);
+
+  await assert.rejects(pcDrive('fake-token', pin, drive.pcFetcher).load(), /no journal in Google Drive yet/);
+  assert.equal(drive.files.size, 3);
+  assert.equal((await new JournalDrive('fake-token', pin, drive.fetcher).load()).size, operations.length);
+  const moved = drive.inSpace('drive').filter(f => f.metadata.name === KEY);
+  assert.deepEqual(moved.map(f => [f.metadata.parents[0], f.metadata.properties.healthViewKeyFor, f.content.secret]), [['folder-1', 'app-legacy', secret]]);
+  assert.equal(drive.files.get('folder-1').metadata.properties.healthViewJournal, '1');
+  assert.equal(drive.files.get('batch-1').metadata.properties.healthViewKey, 'app-legacy');
+
+  drive.log.length = 0;
+  const pc = pcDrive('fake-token', pin, drive.pcFetcher);
+  assert.equal((await pc.load()).size, operations.length);
+  const extra = await importedOperations('- 2026-11-05 | note | Synthetic PC entry', {text: true});
+  await publishJournal(pc, [...operations, ...extra]);
+  assert.ok(drive.log.every(url => !url.includes('appDataFolder')));
+  // The PC writes with the moved key: no second key is created.
+  assert.equal(drive.inSpace('drive').filter(f => f.metadata.name === KEY).length, 1);
+  assert.equal(drive.inSpace('drive').filter(f => f.metadata.properties?.healthViewKey === 'app-legacy').length, 2);
+  // A key record outside the journal folder is never trusted.
+  drive.files.get(moved[0].metadata.id).metadata.parents = ['elsewhere'];
+  await assert.rejects(pcDrive('fake-token', pin, drive.pcFetcher).load(), /journal key is not in health-data yet/);
 });
 
 test('legacy version-1 snapshots migrate without dropping approximate or undated facts', async () => {

@@ -30,9 +30,10 @@ no credentials), tell the user instead of guessing the conventions.
 | --- | --- |
 | Static viewer | `index.html` + `src/` (`app.js` shell; pure modules `journal.js`, `timeline.js`, `model.js`) |
 | Store | Google Drive `health-data`: encrypted journal batches (`src/journal-drive.js`, `src/vault.js`) |
-| Local helpers | `scripts/ingest.mjs` (loopback extraction API using Claude Code CLI), `scripts/publish.mjs` (encrypted PC publisher, vault via `publisher-vault.ps1`) |
+| Local helpers | `scripts/ingest.mjs` (loopback extraction API using Claude Code CLI), `scripts/publish.mjs` (encrypted PC publisher) |
+| PC host | View Back (`../view-back`, private): Google login, admin page, dev bypass. This repo's part is `view-back.module.mjs` + `scripts/pc.mjs` (ARC-0002) |
 | PIN / OAuth | Same PIN as market-view unlocks the encrypted client ID (`src/oauth-config.js`) |
-| Decisions | `docs/ARC-0001.md` (private journal and proportional timeline) |
+| Decisions | `docs/ARC-0001.md` (private journal and proportional timeline), `docs/ARC-0002.md` (PC tools in View Back) |
 
 Health data is more sensitive than market data: journal content stays encrypted in
 Drive, fixtures and demo data (`src/demo.js`) are synthetic only, and nothing

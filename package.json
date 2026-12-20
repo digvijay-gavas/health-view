@@ -5,12 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/serve.mjs",
-    "dev:local": "node scripts/dev-local.mjs",
+    "dev:local": "node scripts/view-back.mjs dev health-view",
     "build": "node scripts/build.mjs",
     "test": "node --test",
     "ingest": "node scripts/ingest.mjs",
     "publish": "node scripts/publish.mjs",
-    "admin": "node scripts/admin.mjs"
+    "register": "node scripts/view-back.mjs register ."
   },
   "engines": {
     "node": ">=22"

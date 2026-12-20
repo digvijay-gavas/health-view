@@ -1,30 +1,31 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Health View Admin</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Health View · View Back</title><link rel="stylesheet" href="style.css"><script type="module" src="app.js"></script></head>
 <body>
-<header><span class="brand">Health View <small>ADMIN</small></span><span class="local">This computer only</span></header>
+<header><span class="brand">Health View <small>THIS PC</small></span><a class="local" href="/">← View Back Admin</a></header>
 <main>
- <p id="notice" class="notice" role="status" aria-live="polite">Opening Health View Admin…</p>
- <section id="locked" class="panel" hidden><h2>Open Health View Admin from its shortcut</h2><p>Double-click <strong>Health View Admin.vbs</strong> in the health-view folder, or run <code>npm run admin</code>, to open a private admin session.</p></section>
+ <p id="notice" class="notice" role="status" aria-live="polite">Opening Health View…</p>
+ <section id="locked" class="panel" hidden><h2>Open View Back Admin first</h2><p>Double-click <strong>View Back Admin.vbs</strong> in the view-back folder, then choose <strong>Health View</strong> there.</p></section>
  <div id="workspace" hidden>
-  <section class="panel"><div class="section-head"><div><p class="eyebrow">01 / ACCOUNT</p><h2>Google Drive</h2></div><span id="google-state" class="badge">Not connected</span></div>
-   <p>Connect the Google account that holds your encrypted <code>health-data</code> journal. The refresh token and PIN are saved encrypted for this Windows user only (the same vault the PC publisher uses).</p>
-   <form id="connect-form"><label for="client">Shared PC Google app (Desktop OAuth client file)</label><input id="client" type="file" accept=".json,application/json"><p class="hint" id="client-hint">The PC tools of every *-view app use one published Desktop client. Choose its file once; it is saved encrypted on this PC for the other apps too.</p><button type="submit" id="connect">Connect Google</button></form>
-   <p id="setup" class="feedback" role="status" hidden></p>
-   <div class="actions"><button type="button" id="check" class="secondary">Check account</button><button type="button" id="disconnect" class="secondary">Disconnect</button></div>
+  <section class="panel"><div class="section-head"><div><p class="eyebrow">01 / GOOGLE</p><h2>Google Drive</h2></div><span id="google-state" class="badge">Not connected</span></div>
+   <p>The PC tools use View Back’s Google login, shared by every view app on this PC. Connect or change it on <a href="/">View Back Admin</a>.</p>
+  </section>
+  <section class="panel"><div class="section-head"><div><p class="eyebrow">02 / PIN</p><h2>Journal PIN</h2></div><span id="pin-state" class="badge">Not saved</span></div>
+   <p>Your journal opens only with your PIN (the Market View PIN). Save it once so the publisher and the local viewer can read the journal. It is sealed for this Windows user.</p>
+   <form id="pin-form"><label for="pin">PIN</label><input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4,12}" maxlength="12" autocomplete="off" required><div class="actions"><button type="submit" id="save-pin">Save PIN</button><button type="button" id="forget-pin" class="secondary">Forget PIN</button></div></form>
+   <p id="pin-result" class="feedback" role="status" hidden></p>
+  </section>
+  <section class="panel"><div class="section-head"><div><p class="eyebrow">03 / CHECK</p><h2>Can this PC read the journal?</h2></div></div>
+   <p>Reads the journal with the saved Google login and PIN, and reports only how many changes it found.</p>
+   <div class="actions"><button type="button" id="check">Check account</button></div>
    <p id="check-result" class="feedback" role="status" hidden></p>
   </section>
-  <section class="panel"><div class="section-head"><div><p class="eyebrow">02 / JOURNAL KEY</p><h2>Copy the key to this PC</h2></div><span id="key-state" class="badge">Missing</span></div>
-   <p>The PC signs in as a separate Google app, which cannot open the website's hidden key folder. On the website, choose <strong>Copy key to PC</strong> in the menu, import the downloaded file here, then delete it. The file opens only with your PIN.</p>
-   <form id="key-form"><label for="key-file">health-view-pc-key.json</label><input id="key-file" type="file" accept=".json,application/json" required><button type="submit" id="import-key">Import key</button></form>
-   <p id="key-result" class="feedback" role="status" hidden></p>
-  </section>
-  <section class="panel"><div class="section-head"><div><p class="eyebrow">03 / LOCAL VIEWER</p><h2>Open your timeline</h2></div><span id="viewer-state" class="badge">Stopped</span></div>
-   <p>Opens the viewer from <code>src/</code> on this PC with the PIN and Google sign-in done for you, using the saved account. Drive is read-only here, so development code cannot change your journal.</p>
-   <div class="actions"><button type="button" id="viewer">Open timeline</button><button type="button" id="stop-viewer" class="secondary" hidden>Stop viewer</button></div>
+  <section class="panel"><div class="section-head"><div><p class="eyebrow">04 / LOCAL VIEWER</p><h2>Open your timeline (developer)</h2></div><span id="viewer-state" class="badge">Stopped</span></div>
+   <p>Opens the viewer from <code>src/</code> on this PC with the PIN and Google sign-in done for you, read-only. For developing Health View; not part of what is shipped.</p>
+   <div class="actions"><button type="button" id="viewer">Open local viewer</button><button type="button" id="stop-viewer" class="secondary">Stop</button></div>
    <p id="viewer-result" class="feedback" role="status" hidden></p>
   </section>
  </div>
- <footer>Nothing here is deployed. Journal content stays encrypted in Drive; this page reports only whether the account works and how many journal changes it can read.</footer>
 </main>
-</body></html>
+</body>
+</html>

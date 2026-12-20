@@ -7,35 +7,35 @@ const prefix = 'health-view-journal-v1-';
 const keyName = 'health-view-journal-key-v1.json';
 const folderName = 'health-data';
 const folderMime = 'application/vnd.google-apps.folder';
-const folderTag = "appProperties has { key='healthViewJournal' and value='1' }";
 const driveId = /^[A-Za-z0-9_-]+$/;
-// The website and the PC tools are separate Google apps (ARC-0002). Drive's per-app limits would
-// hide each one's files from the other, so both ask for full Drive access. Only the website's app
-// can open its hidden app-data folder, so the PC holds a copy of the key material instead.
+// The website and the PC tools (View Back) are separate Google apps (ARC-0002), so both use full
+// Drive access, the key record lives in health-data, and the tags that find the folder, keys and
+// batches are public file `properties`: `appProperties` are private to the Google app that set them.
+// A key is useless without the PIN. The website also reads what it made before this change (keys in
+// its hidden app-data folder, tags in appProperties) and moves them over on its next sign-in.
 export const scope = 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.appdata';
-export const pcScope = 'https://www.googleapis.com/auth/drive';
 const keyFormat = /^[A-Za-z0-9+/]{43}=$/;
 
 export class JournalDrive {
-  // keys: {keyId: secret} copied to the PC. When given, the hidden app-data folder is never used.
-  constructor(token, pin, fetcher = globalThis.fetch.bind(globalThis), {keys = null} = {}) {
+  // appData: false on the PC, whose Google app cannot see the website's hidden app-data folder or
+  // its appProperties.
+  constructor(token, pin, fetcher = globalThis.fetch.bind(globalThis), {appData = true} = {}) {
     this.token = token;
     this.pin = pin;
     this.fetcher = fetcher;
-    this.keys = keys;
+    this.appData = appData;
     this.cache = new Map();
     this.vaults = new Map();
     this.folderId = null;
+    this.folders = [];
     this.writeKeyId = null;
   }
 
   clear() {
     this.token = null;
     this.pin = null;
-    this.keys = null;
     this.cache.clear();
     this.vaults.clear();
-    this.secrets?.clear();
   }
 
   async request(base, query, options = {}) {
@@ -60,7 +60,7 @@ export class JournalDrive {
     let pageToken;
     do {
       const page = await this.request(files, {spaces: space, pageSize: 1000, q: query,
-        fields: 'nextPageToken,incompleteSearch,files(id,name,size,createdTime,appProperties)',
+        fields: 'nextPageToken,incompleteSearch,files(id,name,size,createdTime,parents,properties,appProperties)',
         ...(pageToken ? {pageToken} : {})});
       if (page.incompleteSearch) throw new Error('Google Drive returned an incomplete journal listing.');
       results.push(...(page.files ?? []));
@@ -81,24 +81,48 @@ export class JournalDrive {
     if (response && response.id !== id) throw new Error('Unexpected Google Drive upload response.');
   }
 
+  // A tag on a Drive file: its public property, or on the website its older private appProperty,
+  // which is copied to a public property so the PC tools can see it too.
+  async tag(file, key) {
+    const value = file.properties?.[key];
+    if (value !== undefined || !this.appData) return value;
+    const old = file.appProperties?.[key];
+    if (old !== undefined) {
+      await this.request(files + '/' + encodeURIComponent(file.id), {fields: 'id'}, {
+        method: 'PATCH', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({properties: {[key]: old}}),
+      });
+      file.properties = {...file.properties, [key]: old};
+    }
+    return old;
+  }
+
+  tags(values) {
+    return {properties: values, ...(this.appData ? {appProperties: values} : {})};
+  }
+
   async ensureFolders() {
-    const folders = await this.list('drive', `name = '${folderName}' and mimeType = '${folderMime}' and 'root' in parents and trashed = false and ${folderTag}`);
+    const found = await this.list('drive', `name = '${folderName}' and mimeType = '${folderMime}' and 'root' in parents and trashed = false`);
+    const folders = [];
+    for (const folder of found) if (await this.tag(folder, 'healthViewJournal') === '1') folders.push(folder);
     if (!folders.length && !this.folderId) {
+      // Only the website starts a journal; the PC tools never make a second, empty one.
+      if (!this.appData) throw new Error('Health View has no journal in Google Drive yet. Sign in to Health View on the website once, then try again.');
       const id = await this.generateId('drive');
       await this.post(files, {fields: 'id'}, {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({id, name: folderName, mimeType: folderMime, appProperties: {healthViewJournal: '1'}}),
+        body: JSON.stringify({id, name: folderName, mimeType: folderMime, ...this.tags({healthViewJournal: '1'})}),
       }, id);
       this.folderId = id;
     } else if (folders.length) {
       this.folderId = folders[0].id;
     }
-    return [...new Set([this.folderId, ...folders.map(folder => folder.id)])];
+    return this.folders = [...new Set([this.folderId, ...folders.map(folder => folder.id)])];
   }
 
-  async putJSON(id, name, parent, value, appProperties) {
+  async putJSON(id, name, parent, value, tags) {
     const boundary = 'health-' + crypto.randomUUID();
-    const metadata = {id, name, parents: [parent], mimeType: 'application/json', ...(appProperties ? {appProperties} : {})};
+    const metadata = {id, name, parents: [parent], mimeType: 'application/json', ...(tags ? this.tags(tags) : {})};
     const body = [
       '--' + boundary, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(metadata),
       '--' + boundary, 'Content-Type: application/json', '', JSON.stringify(value), '--' + boundary + '--', '',
@@ -107,57 +131,66 @@ export class JournalDrive {
       {method: 'POST', headers: {'Content-Type': 'multipart/related; boundary=' + boundary}, body}, id);
   }
 
-  // Every key in the app-data folder, oldest first, for copying to a PC (encrypted with the PIN by the caller).
-  async exportKeys() {
-    const keys = {};
-    for (const {id} of await this.list('appDataFolder', `name = '${keyName}'`)) {
-      await this.vault(id);
-      keys[id] = this.secrets.get(id);
+  // Key records in health-data name the key they hold (`healthViewKeyFor`): the id that journal
+  // batches reference, which for keys made before ARC-0002 is their old app-data file id.
+  async folderKeys(query = '') {
+    const found = await this.list('drive', `name = '${keyName}' and trashed = false${query}`), keys = [];
+    for (const file of found) {
+      if (Number(file.size ?? 0) > 1000 || !this.folders.includes(file.parents?.[0] ?? this.folderId)) continue;
+      const keyId = await this.tag(file, 'healthViewKeyFor');
+      if (driveId.test(keyId ?? '')) keys.push({id: file.id, keyId});
     }
     return keys;
   }
 
+  async readSecret(fileId) {
+    const key = await this.request(files + '/' + encodeURIComponent(fileId), {alt: 'media'});
+    if (key.version !== 1 || !keyFormat.test(key.secret)) throw new Error('The journal encryption key is invalid.');
+    return key.secret;
+  }
+
+  async putKey(keyId, secret) {
+    const id = await this.generateId('drive');
+    await this.putJSON(id, keyName, this.folderId, {version: 1, secret}, {healthViewKeyFor: keyId});
+  }
+
   async ensureWriteKey() {
     if (this.writeKeyId) return this.writeKeyId;
-    if (this.keys) {
-      const [id] = Object.keys(this.keys);
-      if (!id) throw new Error('Copy the Health View key to this PC first.');
-      return this.writeKeyId = id;
+    if (!this.folders.length) await this.ensureFolders();
+    const [existing] = await this.folderKeys(` and '${this.folderId}' in parents`);
+    if (existing) return this.writeKeyId = existing.keyId;
+    const [old] = this.appData ? await this.list('appDataFolder', `name = '${keyName}'`) : [];
+    if (old) {
+      await this.vault(old.id);
+      return this.writeKeyId = old.id;
     }
-    const keys = await this.list('appDataFolder', `name = '${keyName}'`);
-    if (keys.length) {
-      this.writeKeyId = keys[0].id;
-    } else {
-      const id = await this.generateId('appDataFolder');
-      const secret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
-      await this.putJSON(id, keyName, 'appDataFolder', {version: 1, secret});
-      (this.secrets ??= new Map()).set(id, secret);
-      this.vaults.set(id, new JournalCrypto(this.pin + ':' + secret));
-      this.writeKeyId = id;
-    }
-    return this.writeKeyId;
+    const id = await this.generateId('drive');
+    const secret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+    await this.putJSON(id, keyName, this.folderId, {version: 1, secret}, {healthViewKeyFor: id});
+    this.vaults.set(id, new JournalCrypto(this.pin + ':' + secret));
+    return this.writeKeyId = id;
   }
 
   async vault(keyId) {
     if (!driveId.test(keyId ?? '')) throw new Error('The journal has an invalid encryption key reference.');
-    if (!this.vaults.has(keyId) && this.keys) {
-      const secret = this.keys[keyId];
-      if (!keyFormat.test(secret ?? '')) throw new Error('This PC does not have the journal key. Copy the Health View key to this PC again.');
-      this.vaults.set(keyId, new JournalCrypto(this.pin + ':' + secret));
-    }
-    if (!this.vaults.has(keyId)) {
-      // Only app-data records created as Health View keys can supply key material.
+    if (this.vaults.has(keyId)) return this.vaults.get(keyId);
+    if (!this.folders.length) await this.ensureFolders();
+    const record = (await this.folderKeys()).find(key => key.keyId === keyId);
+    let secret;
+    if (record) {
+      secret = await this.readSecret(record.id);
+    } else if (this.appData) {
+      // A key made before ARC-0002: only app-data records created as Health View keys qualify.
       const metadata = await this.request(files + '/' + keyId, {fields: 'name,parents,spaces,size'});
       if (metadata.name !== keyName || !metadata.spaces?.includes('appDataFolder') || Number(metadata.size) > 1000) {
         throw new Error('The journal encryption key is unavailable.');
       }
-      const key = await this.request(files + '/' + keyId, {alt: 'media'});
-      if (key.version !== 1 || !keyFormat.test(key.secret)) {
-        throw new Error('The journal encryption key is invalid.');
-      }
-      (this.secrets ??= new Map()).set(keyId, key.secret);
-      this.vaults.set(keyId, new JournalCrypto(this.pin + ':' + key.secret));
+      secret = await this.readSecret(keyId);
+      await this.putKey(keyId, secret);
+    } else {
+      throw new Error('The journal key is not in health-data yet. Sign in to Health View on the website once, then try again.');
     }
+    this.vaults.set(keyId, new JournalCrypto(this.pin + ':' + secret));
     return this.vaults.get(keyId);
   }
 
@@ -172,7 +205,7 @@ export class JournalDrive {
         if (Number(entry.size) > 11_000_000) throw new Error('A Drive journal batch exceeds the size limit.');
         if (!this.cache.has(entry.id)) {
           const encrypted = await this.request(files + '/' + encodeURIComponent(entry.id), {alt: 'media'});
-          const vault = await this.vault(entry.appProperties?.healthViewKey);
+          const vault = await this.vault(await this.tag(entry, 'healthViewKey'));
           this.cache.set(entry.id, readJournal(await vault.decrypt(encrypted)));
         }
         for (const op of this.cache.get(entry.id)) {

@@ -86,51 +86,50 @@ If you saved changes with the earlier passphrase-based version, export its
 journal and import that JSON into this version to move your data to the new
 folder.
 
-## PC publisher
+## PC tools (through View Back)
 
-Run the publisher on the PC holding your private Markdown history.
+The PC side of Health View runs inside **View Back**, the private host every *-view app
+shares on this PC (`../view-back`, see [ARC-0002](docs/ARC-0002.md)). View Back owns the
+one Google login (the published "view-back" Desktop app, so it does not expire), the
+admin page and the scheduled task; this repo brings only its module
+(`view-back.module.mjs`).
+
+One-time setup on a PC:
+
+1. Clone `view-back` next to this repo and run `npm run register` here.
+2. Open **View Back Admin** (double-click `View Back Admin.vbs` in view-back, or
+   `npm run admin`), connect Google and open **Health View**.
+3. Save your Market View PIN there. **Check account** reads the journal and reports only
+   a count.
+
+The PC needs nothing copied from the website: the journal key record lives in the
+`health-data` folder, and journal files are tagged with public Drive `properties`, so the
+PC app can read both. The website moves journals made before this (key in its hidden
+app-data folder, private tags) over by itself on its next sign-in; until then the PC
+reports that the website needs one sign-in. The PC never creates a journal.
+
+### Publisher
 
 ```powershell
 npm run publish -- "C:\private\medical_history.md" --dry-run
-npm run publish -- "C:\private\medical_history.md" --client "C:\private\google-desktop-client.json"
+npm run publish -- "C:\private\medical_history.md"
 ```
 
-The PC tools sign in as the shared, published *-view PC Google app (see
-[ARC-0002](docs/ARC-0002.md)), not the website's. Its Desktop client file is chosen
-once in Health View Admin (or passed with `--client`) and saved encrypted on this PC.
-Open the local setup URL printed by the publisher, enter your Market View PIN there,
-and choose your Health View Google account. The PC then needs the journal key copied
-once: on the website choose **Copy key to PC** in the menu and import the file in
-Health View Admin. The publisher uses the same
-Drive adapter and encryption as the timeline, skips existing journal changes,
-and reads the uploaded encrypted changes back to verify the result.
+The publisher uses View Back's Google login and the PIN saved on the Health View page,
+the same Drive adapter and encryption as the timeline, skips existing journal changes,
+and reads the uploaded encrypted changes back to verify the result. The dry run works
+without Google and prints only counts.
 
-On Windows, the setup page can remember the publisher for later commands
-without `--client`. The saved PIN and refresh credentials are encrypted using
-Windows DPAPI for the current Windows user outside the repository. The dry run
-works without Google authorization and prints only counts.
+### Local viewer with your data (developer only)
 
-## Admin page and local viewer with your data
-
-Double-click **Health View Admin.vbs** (or run `npm run admin`) to open a page on
-this PC at http://127.0.0.1:5189/. It connects Google once using the publisher's
-setup flow and saves the PIN and refresh credentials in the same DPAPI vault. The
-Desktop client file is needed only the first time on a PC: it is kept encrypted in
-`%LOCALAPPDATA%\ViewApps` for every *-view app. **Journal key** imports the file
-downloaded with **Copy key to PC** on the website.
-**Check account** confirms that the saved account can unlock and read the journal,
-and reports only a count. **Open timeline** starts the local viewer. **Disconnect**
-removes the saved credentials. The journal in Drive is not changed.
-
-The local viewer (`npm run dev:local`, http://127.0.0.1:5188/) serves `src/`
-directly, so you only need to reload to see edits. It fills the saved PIN and
-skips the Google popup. Drive calls go through the local server with the saved
-credentials, so the browser never holds a real Google token. Drive is read-only by default, so dev code
-cannot change the journal, and edits made there fail to sync. Set `HV_DEV_WRITE=1`
-to allow writes. Both servers listen on 127.0.0.1 only and check the Host header.
-The admin page needs the session key from its launcher. Neither one is copied
-into `dist/`. The local viewer hands the saved PIN to any same-origin page on
-its port, so run it only on your own Windows account.
+`npm run dev:local` (http://127.0.0.1:5188/, or **Open local viewer** on the Health View
+page) serves `src/` directly, so a reload shows your edits. It fills the saved PIN and
+skips Google sign-in: Drive calls go through View Back's proxy, so the browser never holds
+a real Google token. Drive is read-only by default, so dev code cannot change the journal;
+`npm run dev:local -- --write` allows writes. It listens on 127.0.0.1 only, checks the
+Host header and is never copied into `dist/`. It hands the saved PIN to any same-origin
+page on its port, so run it only on your own Windows account. It is a developer tool, not
+part of what is shipped.
 
 ## Report and photo extraction
 
