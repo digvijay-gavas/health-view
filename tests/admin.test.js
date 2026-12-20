@@ -47,16 +47,21 @@ test('the Health View page checks the journal without a PIN or showing it, and s
   assert.equal((await offline.verify()).error, 'GOOGLE_LOGIN_REQUIRED');
 });
 
-test('the page API answers status and known actions only, with error codes not messages', async () => {
-  const admin = healthAdmin(fakeContext(), new HealthPC(fakeContext(), {unlock: async () => { throw new Error('PIN'); }}));
-  const sent = [];
-  const send = (status, data) => sent.push([status, data]);
-  await admin.handle({method: 'GET'}, null, {path: '/api/status', send});
-  await admin.handle({method: 'POST'}, null, {path: '/api/action', send, body: async () => ({action: 'pin', pin: PIN})});
-  await admin.handle({method: 'POST'}, null, {path: '/api/action', send, body: async () => ({action: 'run-anything'})});
-  await admin.handle({method: 'GET'}, null, {path: '/api/other', send});
-  assert.deepEqual(sent.map(([status, data]) => [status, data.error ?? 'ok']), [[200, 'ok'], [400, 'WRONG_PIN'], [400, 'UNKNOWN_ACTION'], [404, 'NOT_FOUND']]);
-  assert.ok(admin.ui.href.endsWith('/scripts/admin-ui/'));
+test('the page is described as data: every button maps to an action, and status never carries the PIN', async () => {
+  const ctx = fakeContext();
+  const admin = healthAdmin(ctx, new HealthPC(ctx, {unlock: async pin => { if (pin !== PIN) throw new Error('PIN'); },
+    drive: () => ({load: async () => new Map([['a', {}]]), clear() {}})}));
+  const buttons = admin.page.sections.flatMap(section => (section.actions ?? []).map(action => action.id));
+  assert.deepEqual(buttons, ['check', 'pin', 'forget-pin', 'viewer', 'stop-viewer']);
+  assert.equal(admin.ui, undefined);
+  let view = await admin.status();
+  assert.deepEqual([view.sections.pin.badge.text, view.actions.viewer, view.actions['forget-pin']], ['Not saved', false, false]);
+  await assert.rejects(admin.action('pin', {pin: '000000'}), /WRONG_PIN/);
+  assert.deepEqual(await admin.action('pin', {pin: PIN}), {message: 'PIN saved.'});
+  await admin.action('check', {});
+  view = await admin.status();
+  assert.deepEqual([view.sections.pin.badge.text, view.sections.check.result.text, view.actions.viewer], ['Saved', 'Works: read 1 journal changes.', true]);
+  assert.ok(!JSON.stringify(view).includes(PIN));
 });
 
 test('dev:local serves the bypass only to same-origin pages and sends Drive calls through the View Back proxy', async () => {

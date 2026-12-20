@@ -65,25 +65,55 @@ export class HealthPC {
   }
 }
 
-const ACTIONS = {pin: 'savePin', 'forget-pin': 'forgetPin', check: 'verify', viewer: 'openViewer', 'stop-viewer': 'closeViewer'};
+// The page, described as data: View Back draws it and answers its API (view-back lib/page.mjs).
+export const PAGE = {
+  title: 'Health View',
+  notice: 'Health View settings for this PC.',
+  messages: {
+    PIN_FORMAT: 'Use the 4–12 digit PIN.', WRONG_PIN: 'That PIN does not open Health View. Try again.', PIN_REQUIRED: 'Save the PIN first.',
+    VIEWER_PORT_IN_USE: 'Port 5188 is in use. Stop the other local viewer (npm run dev:local) and try again.', VIEWER_FAILED: 'The local viewer could not start.',
+  },
+  sections: [
+    {id: 'check', eyebrow: 'Check', title: 'Can this PC read the journal?',
+      text: 'Reads the journal with View Back’s Google login, and reports only how many changes it found.',
+      actions: [{id: 'check', label: 'Check account', working: 'Checking…'}]},
+    {id: 'pin', eyebrow: 'PIN', title: 'PIN for the local viewer',
+      text: 'The Market View PIN unlocks the website’s sign-in settings. Save it once so the local viewer below can get past the PIN screen for you. The journal itself needs no PIN. It is sealed for this Windows user.',
+      fields: [{id: 'pin', label: 'PIN', type: 'password', pattern: '[0-9]{4,12}', maxlength: 12, inputmode: 'numeric'}],
+      actions: [{id: 'pin', label: 'Save PIN', submit: true}, {id: 'forget-pin', label: 'Forget PIN', secondary: true}]},
+    {id: 'viewer', eyebrow: 'Local viewer', title: 'Open your timeline (developer)',
+      text: 'Opens the viewer from src/ on this PC with the PIN and Google sign-in done for you, read-only. For developing Health View; not part of what is shipped.',
+      actions: [{id: 'viewer', label: 'Open local viewer'}, {id: 'stop-viewer', label: 'Stop', secondary: true}]},
+  ],
+};
+
+// The page's view of HealthPC's state: badges, results and which buttons can be used.
+export async function pageStatus(service) {
+  const state = await service.status(), check = state.check;
+  return {
+    sections: {
+      check: {result: check && (check.ok ? {text: 'Works: read ' + check.changes + ' journal changes.'} : {text: PAGE.messages[check.error] ?? check.error, error: true})},
+      pin: {badge: state.pin ? {text: 'Saved', tone: 'ready'} : {text: 'Not saved'}},
+      viewer: {badge: state.viewer ? {text: 'Running', tone: 'ready'} : {text: 'Stopped'}, result: state.viewer ? {text: 'Running at', href: state.viewer} : null},
+    },
+    actions: {check: state.google, 'forget-pin': state.pin, viewer: state.pin && state.google, 'stop-viewer': Boolean(state.viewer)},
+  };
+}
+
+const ACTIONS = {
+  check: async service => { await service.verify(); },
+  pin: async (service, input) => { await service.savePin(input); return {message: 'PIN saved.'}; },
+  'forget-pin': async service => { await service.forgetPin(); return {message: 'PIN removed from this PC.'}; },
+  viewer: async service => ({open: (await service.openViewer()).url}),
+  'stop-viewer': async service => { await service.closeViewer(); },
+};
 
 export function healthAdmin(ctx, service = new HealthPC(ctx)) {
   return {
-    ui: new URL('./admin-ui/', import.meta.url),
+    page: PAGE,
     service,
-    async handle(req, res, {path, send, body}) {
-      try {
-        if (req.method === 'GET' && path === '/api/status') return send(200, await service.status());
-        if (req.method === 'POST' && path === '/api/action') {
-          const input = await body(16384);
-          if (!Object.hasOwn(ACTIONS, input.action)) return send(400, {error: 'UNKNOWN_ACTION'});
-          return send(200, {ok: true, result: await service[ACTIONS[input.action]](input) ?? null});
-        }
-        return send(404, {error: 'NOT_FOUND'});
-      } catch (error) {
-        return send(error.status || 400, {error: CODE.test(error.message) ? error.message : 'FAILED'});
-      }
-    },
+    status: () => pageStatus(service),
+    action: (id, input) => ACTIONS[id](service, input),
     close: () => service.closeViewer(),
   };
 }

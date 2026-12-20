@@ -91,7 +91,8 @@ The PC side of Health View runs inside **View Back**, the private host every *-v
 shares on this PC (`../view-back`, see [ARC-0002](docs/ARC-0002.md)). View Back owns the
 one Google login (the published "view-back" Desktop app, so it does not expire), the
 admin page and the scheduled task; this repo brings only its module
-(`view-back.module.mjs`).
+(`view-back.module.mjs`). Its page in View Back Admin is described as data in
+`scripts/pc.mjs` (`PAGE`); View Back draws it.
 
 One-time setup on a PC:
 
