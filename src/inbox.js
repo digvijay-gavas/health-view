@@ -1,19 +1,20 @@
-// The health inbox (VB-001..003): a photo, PDF or note added on the website waits in Google Drive
-// until the PC turns it into proposed facts; the owner reviews the proposal on the website.
+// The health inbox (VB-001..003, EP-4): a photo, PDF or note added on the website waits in Google
+// Drive until the PC reads it; its facts go on the timeline at once (trusted or unverified) and the
+// owner verifies or fixes them from the fact itself.
 //
 //   health-data/inbox/<upload>/          one folder per upload; its Drive id is the upload id
 //     note.json                          {version, uploadedAt, note, date, file: {name, mediaType, size}}
 //     <original file>                    kept as uploaded, so every fact can be traced to it
-//     proposal.json                      {version, processedAt, model, pc, facts} or {..., error}
-//   health-data/inbox/done/<upload>/     reviewed uploads, kept with all of the above
+//     proposal.json                      what the PC read: {version, processedAt, model, pc, kind, skill, facts, corrections, skillChange} or {..., error}
+//   health-data/inbox/done/<upload>/     read uploads, kept with all of the above
 //
-// The folder's public property healthViewInbox is its state: waiting, proposed, failed or done.
+// The folder's public property healthViewInbox is its state: waiting, failed or done.
 // The website and the PC are separate Google apps, so only public properties are used.
 const files = 'https://www.googleapis.com/drive/v3/files';
 const uploads = 'https://www.googleapis.com/upload/drive/v3/files';
 const folderMime = 'application/vnd.google-apps.folder';
 const driveId = /^[A-Za-z0-9_-]{1,128}$/;
-export const states = ['waiting', 'proposed', 'failed', 'done'];
+export const states = ['waiting', 'failed', 'done'];
 export const maxUpload = 8_000_000;
 export const mediaTypes = {pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp'};
 export const isUploadId = value => typeof value === 'string' && driveId.test(value);
@@ -176,10 +177,18 @@ export class InboxDrive {
     return this.request(files + '/' + encodeURIComponent(fileId), {alt: 'media'}, {}, 'bytes');
   }
 
-  // PC: the result of processing, written once; the state tells the website what to show.
-  async propose(uploadId, proposal) {
-    await this.putJSON('proposal.json', uploadId, proposal);
-    await this.setState(uploadId, proposal.error ? 'failed' : 'proposed');
+  // PC: the upload could not be read; the website shows why and can send it back.
+  async fail(uploadId, record) {
+    await this.putJSON('proposal.json', uploadId, record);
+    await this.setState(uploadId, 'failed');
+  }
+
+  // PC: read and added — the upload moves to inbox/done with everything in it.
+  async complete(uploadId, record, {added = 0} = {}) {
+    if (!this.doneId) throw new Error('Open the inbox first.');
+    await this.putJSON('proposal.json', uploadId, record);
+    await this.setState(uploadId, 'done', {move: {addParents: this.doneId, removeParents: this.inboxId},
+      properties: {healthViewAdded: String(added)}});
   }
 
   // Website: send a failed upload back to the PC, keeping the earlier proposal file as history.
@@ -193,12 +202,5 @@ export class InboxDrive {
       });
     }
     await this.setState(uploadId, 'waiting');
-  }
-
-  // Website: reviewed (facts added or not) — the upload moves to inbox/done with everything in it.
-  async finish(uploadId, {added = 0} = {}) {
-    if (!this.doneId) throw new Error('Open the inbox first.');
-    await this.setState(uploadId, 'done', {move: {addParents: this.doneId, removeParents: this.inboxId},
-      properties: {healthViewAdded: String(added)}});
   }
 }

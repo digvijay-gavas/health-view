@@ -9,6 +9,9 @@ export const types = {
 
 const typeSet = new Set(Object.keys(types));
 const precisions = ['day', 'range', 'approximate', 'undated'];
+// An inbox fact (EP-4): trusted (read with a trusted skill, checks passed), unverified (new kind,
+// a failed check or an unclear reading), verified ("Looks right"), corrected (edited or fixed by a note).
+export const verifications = ['trusted', 'unverified', 'verified', 'corrected'];
 const operationId = /^[a-zA-Z0-9_-]{1,128}$/;
 const isoTime = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const requiredText = (value, limit) => typeof value === 'string' && value.trim().length > 0 && value.length <= limit;
@@ -29,7 +32,9 @@ export function validateFact(fact) {
       !optionalText(fact.body, 100_000) || !optionalText(fact.status, 160) || !optionalText(fact.dateLabel, 240) ||
       !optionalText(fact.source, 300) || !['manual', 'markdown', 'snapshot', 'extraction'].includes(fact.origin) ||
       !Array.isArray(fact.measurements) || fact.measurements.length > 250 ||
-      (fact.upload !== undefined && fact.upload !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(fact.upload))) {
+      (fact.upload !== undefined && fact.upload !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(fact.upload)) ||
+      (fact.verification !== undefined && fact.verification !== null && !verifications.includes(fact.verification)) ||
+      (fact.skill !== undefined && fact.skill !== null && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(fact.skill))) {
     throw new Error('A fact has an invalid date, category or description.');
   }
   for (const m of fact.measurements) {
@@ -37,10 +42,12 @@ export function validateFact(fact) {
         (m.value !== null && !Number.isFinite(m.value)) ||
         [m.low, m.high].some(bound => bound !== undefined && bound !== null && !Number.isFinite(bound))) throw new Error('A measurement is invalid.');
   }
-  const {start, end, precision, type, title, body, status, dateLabel, source, origin, measurements, upload} = fact;
+  const {start, end, precision, type, title, body, status, dateLabel, source, origin, measurements, upload, verification, skill} = fact;
   return {start, end, precision, type, title, body, status, dateLabel, source, origin,
     // The inbox upload a fact was made from (its Drive folder id), kept only when present.
     ...(upload && {upload}),
+    // How sure an inbox fact is (EP-4) and which skill read it; both only when present.
+    ...(verification && {verification}), ...(skill && {skill}),
     // A reference range printed with the result is kept only when present, so older facts are unchanged.
     measurements: measurements.map(({metric, raw, unit, value, low = null, high = null}) => ({metric, raw, unit, value,
       ...(Number.isFinite(low) && {low}), ...(Number.isFinite(high) && {high})}))};
@@ -59,8 +66,11 @@ export function validateOperation(op) {
 }
 
 export function upsert(fact, old = null, now = new Date()) {
+  // An edit always comes after the change it replaces, even when another device's clock ran ahead.
+  const after = Date.parse(old?.operation?.changedAt ?? '');
+  const at = Number.isFinite(after) && after >= now.getTime() ? new Date(after + 1) : now;
   return validateOperation({
-    id: crypto.randomUUID(), factId: old?.factId ?? crypto.randomUUID(), changedAt: now.toISOString(),
+    id: crypto.randomUUID(), factId: old?.factId ?? crypto.randomUUID(), changedAt: at.toISOString(),
     previous: old ? dateWindow(old.start, old.end, old.precision) : null, fact,
   });
 }

@@ -123,33 +123,44 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
     await page.getByText('Imported 4 journal changes.').waitFor();
     await page.getByRole('button', {name: 'Close', exact: true}).click();
 
-    // Inbox: a note goes to Drive and waits; the PC's proposal (written here as the PC would) is
-    // reviewed, and the added fact links back to its upload, which moves to inbox/done.
-    await menu.click();
-    await page.getByRole('button', {name: 'Inbox', exact: true}).click();
-    await page.getByLabel('Note (optional with a file)').fill('Synthetic clinic note');
+    // Inbox (EP-4): + opens it; a note is sent with no date asked and waits for the PC. The PC
+    // (simulated here) adds an unverified fact linked to the upload and drafts a skill change.
     await page.getByRole('button', {name: 'Add to inbox'}).click();
-    await page.getByText('Added to the inbox. Your PC will read it.').waitFor();
-    await page.getByText('Waiting for the PC').waitFor();
+    assert.equal(await page.locator('#inbox-dialog input[type="date"]').count(), 0, 'no date field');
+    await page.getByLabel('Note (optional with a photo)').fill('Synthetic clinic note');
+    await page.getByRole('button', {name: 'Send', exact: true}).click();
+    await page.getByText('Sent. Your PC will read it.').waitFor();
+    await page.getByText('Waiting for the PC', {exact: true}).last().waitFor();
     const upload = [...store.values()].find(f => f.properties?.healthViewInbox === 'waiting');
     assert.equal([...store.values()].find(f => f.name === 'note.json' && f.parents[0] === upload.id).content.note, 'Synthetic clinic note');
-    store.set('proposal-1', {id: 'proposal-1', name: 'proposal.json', parents: [upload.id], properties: {}, content: {version: 1,
-      processedAt: '2026-12-20T21:00:00.000Z', model: 'sonnet', pc: 'SYNTHETIC-PC', facts: [{type: 'consultation', title: 'Synthetic clinic visit',
-        body: '', start: '2026-11-10', end: '2026-11-10', precision: 'day', dateLabel: '', status: 'Reported', measurements: []}]}});
-    upload.properties.healthViewInbox = 'proposed';
+    upload.properties.healthViewInbox = 'done';
+    store.set('pc-batch', {id: 'pc-batch', name: 'health-view-journal-v2-pc-batch.json', parents: ['fixture'], properties: {}, content: {version: 1, kind: 'health.journal', mode: 'delta',
+      operations: [{id: 'pc-op-1', factId: 'pc-fact-1', changedAt: '2026-12-20T21:00:00.000Z', previous: null, fact: {type: 'consultation', title: 'Synthetic clinic visit',
+        body: '', start: '2026-11-10', end: '2026-11-10', precision: 'day', dateLabel: '', status: 'Reported', source: 'Inbox note', origin: 'extraction',
+        upload: upload.id, verification: 'unverified', measurements: []}}]}});
+    store.set('skills-folder', {id: 'skills-folder', name: 'skills', mimeType: 'application/vnd.google-apps.folder', parents: ['fixture'], properties: {}});
+    store.set('change-1', {id: 'change-1', name: 'demo-note--20261220-210000-abcd.json', parents: ['skills-folder'], properties: {healthViewSkill: 'proposed'},
+      content: {version: 1, skill: 'demo-note', id: '20261220-210000-abcd', title: 'Synthetic clinic notes', recognise: 'A short note', reason: 'New kind', from: '', at: '', text: 'Synthetic rule.'}});
     await page.getByRole('button', {name: 'Close', exact: true}).click();
     await menu.click();
-    await page.getByRole('button', {name: 'Inbox', exact: true}).click();
-    await page.getByRole('button', {name: 'Review', exact: true}).click();
-    await page.getByText(/by sonnet on SYNTHETIC-PC/).waitFor();
-    await page.getByRole('button', {name: 'Add checked facts'}).click();
-    await page.getByText('Added 1 facts. The upload is kept in inbox/done.').waitFor();
-    assert.equal(upload.properties.healthViewInbox, 'done');
-    assert.notEqual(upload.parents[0], [...store.values()].find(f => f.name === 'inbox').parents[0]);
+    await page.getByRole('button', {name: 'Sync now'}).click();
+    await page.getByText('Google Drive synced.').waitFor();
+    // A skill change: one tap to approve, from the inbox.
+    await page.getByRole('button', {name: 'Add to inbox'}).click();
+    await page.getByText('Synthetic clinic notes').waitFor();
+    await page.getByRole('button', {name: 'Approve', exact: true}).click();
+    await page.getByText(/Approved · your PC applies it/).waitFor();
+    assert.equal(store.get('change-1').properties.healthViewSkill, 'approved');
     await page.getByRole('button', {name: 'Close', exact: true}).click();
+    // The unverified fact has its own dot; "Looks right" checks it with one tap.
+    assert.equal(await page.locator('.marker.unverified').count(), 1);
     await page.getByRole('button', {name: /Synthetic clinic visit/}).click();
+    await page.getByText('Not checked yet').waitFor();
+    await page.getByText('Your note: “Synthetic clinic note”').waitFor();
     assert.match(await page.locator('#detail-upload-link').getAttribute('href'), new RegExp('/folders/' + upload.id + '$'));
-    await page.getByRole('button', {name: 'Close', exact: true}).click();
+    await page.getByRole('button', {name: 'Looks right'}).click();
+    await page.getByText('Checked.').waitFor();
+    assert.equal(await page.locator('.marker.unverified').count(), 0);
     assert.equal(await page.locator('body').getAttribute('data-orientation'), 'horizontal');
     await timeline.focus();
     await page.keyboard.press('-');
@@ -162,6 +173,14 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
     await page.getByText(/Prescribed · use unconfirmed/).waitFor();
     assert.equal(await page.locator('.marker.cluster').count(), 0);
     await page.getByRole('button', {name: 'Close', exact: true}).click();
+    // Editing stays (a fact by hand is no longer added with +): change an imported fact into a fast.
+    await page.getByRole('button', {name: /Example prescription/}).click();
+    await page.getByRole('button', {name: 'Edit fact'}).click();
+    await page.getByLabel('Category').selectOption('fast');
+    await page.getByLabel('Title').fill('Overnight fast');
+    await page.getByLabel('Date', {exact: true}).fill('2026-11-08');
+    await page.getByLabel('Duration').fill('16');
+    await page.getByRole('button', {name: 'Save fact'}).click();
     await timeline.hover();
     const range = page.locator('#viewport');
     const beforeWheel = await range.innerText();
@@ -176,12 +195,6 @@ test('PIN and Google gate the compact timeline, which supports gestures, exports
     assert.ok((await timeline.boundingBox()).y < 100, 'timeline starts below one compact header');
     assert.equal(await page.getByRole('slider').count(), 0);
     assert.equal(await page.getByRole('button', {name: 'Earlier dates'}).count(), 0);
-    await page.getByRole('button', {name: 'Add fact'}).click();
-    await page.getByLabel('Category').selectOption('fast');
-    await page.getByLabel('Title').fill('Overnight fast');
-    await page.getByLabel('Date', {exact: true}).fill('2026-11-08');
-    await page.getByLabel('Duration').fill('16');
-    await page.getByRole('button', {name: 'Save fact'}).click();
     await menu.click();
     await page.getByRole('button', {name: 'Export', exact: true}).click();
     await page.getByLabel('Include').selectOption('range');

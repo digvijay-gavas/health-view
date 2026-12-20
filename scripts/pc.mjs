@@ -77,9 +77,9 @@ export async function pageStatus(service) {
 function inboxView(inbox) {
   if (!inbox) return {badge: {text: 'Google not connected'}};
   if (inbox.error) return {result: {text: inbox.error, error: true}};
-  const {waiting = 0, proposed = 0, failed = 0} = inbox;
+  const {waiting = 0, failed = 0} = inbox;
   return {badge: waiting ? {text: waiting + ' waiting', tone: 'warn'} : {text: 'Nothing waiting', tone: 'ready'},
-    text: [proposed + ' ready to review on the website', failed + ' could not be read'].filter(line => !line.startsWith('0 '))};
+    text: failed ? [failed + ' could not be read (try again from the website’s Inbox)'] : []};
 }
 
 const ACTIONS = {
@@ -91,7 +91,7 @@ const ACTIONS = {
 export async function runInbox(ctx, {process = processInbox} = {}) {
   const {token} = await pcAccount(ctx);
   const {model, instructions} = await ctx.settings.read();
-  return process({token, model, instructions, cwd: tmpdir()});
+  return process({token, model, instructions, skills: ctx.skills ?? null, state: ctx.state ?? null, cwd: tmpdir()});
 }
 
 export function healthAdmin(ctx, service = new HealthPC(ctx)) {

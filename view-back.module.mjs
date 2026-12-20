@@ -6,18 +6,21 @@ export const module = {
   name: 'health-view',
   title: 'Health View',
   async admin(ctx) { return (await import('./scripts/pc.mjs')).healthAdmin(ctx); },
-  // The inbox (VB-002): uploads from the website are read by Claude Code on this PC once a day,
-  // or when "Process inbox now" is pressed; proposals wait on the website for review.
+  // The inbox (VB-002, EP-4): uploads from the website are read by Claude Code on this PC once a day,
+  // or when "Process inbox now" is pressed, each with the skill for its kind; facts go on the
+  // timeline at once, trusted or unverified.
   schedule: {
     daily: '21:00', title: 'Inbox processing', runLabel: 'Process inbox now',
-    text: 'Reads new uploads from the Health View inbox with Claude Code on this PC and writes proposed facts beside them. Nothing is added to the timeline until you review it on the website.',
+    text: 'Reads new uploads from the Health View inbox with Claude Code on this PC, using the skill for each kind of upload. Facts go on the timeline straight away: trusted when a trusted skill read them and every check passed, otherwise unverified until you check them on the website.',
     async run(ctx) { return (await import('./scripts/pc.mjs')).runInbox(ctx); },
   },
   settings: [{id: 'model', label: 'Claude model for the inbox', type: 'select', default: 'sonnet',
     options: [{value: 'sonnet', label: 'Sonnet (default)'}, {value: 'opus', label: 'Opus'}, {value: 'haiku', label: 'Haiku'}],
     hint: 'Used with your Claude Code login on this PC.'},
     {id: 'instructions', label: 'Standing instructions for Claude', type: 'textarea',
-      hint: 'Your own rules for reading uploads (dates, units, corrections). Kept sealed on this PC and sent with every upload.'}],
+      hint: 'Rules for every upload, whatever its kind. Rules for one kind of upload belong in its skill. Kept sealed on this PC.'}],
+  // Inbox skills (EP-4): how each kind of upload is read, kept in the view-back repo (skills/health-view/).
+  skills: true,
   // The Market View PIN unlocks the website's sign-in settings; the developer viewer types it into
   // the website's PIN screen. The journal itself needs no PIN (ARC-0003).
   secrets: [{id: 'pin', label: 'PIN for the local viewer', pattern: '[0-9]{4,12}', inputmode: 'numeric', maxlength: 12,

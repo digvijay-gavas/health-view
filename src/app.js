@@ -2,6 +2,7 @@ import {dateWindow, deltaSince, importedOperations, journal, materialize, overla
   statusFor, types, upsert, validateFact, validateOperation} from './journal.js';
 import {JournalDrive, scope} from './journal-drive.js';
 import {InboxDrive, folderLink, isUploadId} from './inbox.js';
+import {SkillDrive} from './skill-drive.js';
 import {validDate} from './model.js';
 import {dateFromDay, dayLabel, dayNumber, describeGroup, positionOf, today} from './timeline.js';
 import {TimelineView} from './timeline-view.js';
@@ -24,7 +25,7 @@ let editable = null;
 let viewed = null;
 let drive = null;
 let inbox = null;
-let reviewing = null;
+let skillDrive = null;
 let syncTimer;
 let syncing = false;
 const lastExported = new Set();
@@ -118,8 +119,7 @@ function showFact(fact) {
   byId('detail-status').textContent = [dateDescription(fact), fact.status].filter(Boolean).join(' · ');
   byId('detail-body').textContent = fact.body;
   byId('detail-source').textContent = fact.source ? 'Source · ' + fact.source : '';
-  byId('detail-upload').hidden = !isUploadId(fact.upload);
-  if (isUploadId(fact.upload)) byId('detail-upload-link').href = folderLink(fact.upload);
+  showVerification(fact);
   byId('detail-measurements').replaceChildren(...fact.measurements.flatMap(measurement => [
     node('dt', measurement.metric), node('dd', [measurement.raw, measurement.unit].filter(Boolean).join(' ') + rangeNote(measurement)),
   ]));
@@ -143,12 +143,42 @@ function showMeasurement(type, setUnit = true) {
   }
 }
 
-function editFact(fact = null) {
+// Inbox facts (EP-4): how sure the PC was, the upload and its note, and one tap to verify or fix.
+const verificationLabels = {trusted: 'From the inbox', unverified: 'Not checked yet', verified: 'Checked by you', corrected: 'Corrected'};
+async function showVerification(fact) {
+  const box = byId('detail-upload');
+  box.hidden = !isUploadId(fact.upload);
+  if (box.hidden) return;
+  byId('detail-upload-link').href = folderLink(fact.upload);
+  byId('detail-verification').textContent = verificationLabels[fact.verification] ?? 'From the inbox';
+  byId('detail-verification').dataset.state = fact.verification ?? '';
+  byId('verify-actions').hidden = !['trusted', 'unverified'].includes(fact.verification);
+  byId('verify-status').textContent = '';
+  const note = byId('detail-note');
+  note.hidden = true;
+  const data = inbox && await inbox.read(fact.upload).catch(() => null);
+  if (viewed !== fact || !data?.note?.note) return;
+  note.textContent = 'Your note: “' + data.note.note + '”';
+  note.hidden = false;
+}
+// "Looks right" checks every fact from the same upload that is still unchecked: one tap per upload.
+byId('verify-fact').addEventListener('click', () => {
+  if (!viewed?.upload) return;
+  const same = facts.filter(fact => fact.upload === viewed.upload && ['trusted', 'unverified'].includes(fact.verification));
+  addOperations(same.map(fact => upsert(validateFact({...fact, verification: 'verified'}), fact)));
+  byId('details-dialog').close();
+  notice(same.length === 1 ? 'Checked.' : 'Checked ' + same.length + ' facts from this upload.');
+});
+byId('fix-fact').addEventListener('click', () => {
+  byId('details-dialog').close();
+  editFact(viewed);
+});
+
+function editFact(fact) {
+  if (!fact) return;
   editable = fact;
   factForm.reset();
   factStatus('');
-  byId('fact-heading').textContent = fact ? 'Edit fact' : 'Add a fact';
-  byId('delete-fact').hidden = !fact;
   factField('type').value = fact?.type ?? 'context';
   factField('start').value = fact ? fact.start ?? '' : dateFromDay(today());
   factField('end').value = fact?.end && fact.end !== fact.start ? fact.end : '';
@@ -186,7 +216,9 @@ factForm.addEventListener('submit', event => {
     if (metric && raw) measurements.push({metric, raw, value: Number(raw), unit: factField('unit').value.trim()});
     const fact = validateFact({...dateWindow(start, end, precision), type, title, body, measurements,
       status: editable?.type === type ? editable.status : statusFor(type), dateLabel: '',
-      origin: editable?.origin ?? 'manual', source: editable?.source ?? '', upload: editable?.upload,
+      origin: editable?.origin ?? 'manual', source: editable?.source ?? '', upload: editable?.upload, skill: editable?.skill,
+      // An owner's edit of an inbox fact is a correction: the PC learns from it (EP-4).
+      verification: editable?.upload ? 'corrected' : editable?.verification,
     });
     addOperations([upsert(fact, editable)]);
     byId('fact-dialog').close();
@@ -205,7 +237,7 @@ byId('delete-fact').addEventListener('click', () => {
   byId('fact-dialog').close();
   notice('Fact deleted.');
 });
-byId('add').addEventListener('click', () => editFact());
+byId('add').addEventListener('click', () => openInbox());
 byId('edit-fact').addEventListener('click', () => {
   byId('details-dialog').close();
   editFact(viewed);
@@ -242,111 +274,80 @@ byId('import-form').addEventListener('submit', async event => {
   finally { button.disabled = false; }
 });
 
-// Inbox (VB-001..003): uploads wait in Drive for the PC; proposals are reviewed here.
+// Inbox (VB-001, EP-4): uploads wait in Drive for the PC, which puts their facts on the timeline.
 const inboxForm = byId('inbox-form');
 const inboxStatus = text => { inboxForm.querySelector('.form-status').textContent = text; };
-const reviewStatus = text => { byId('inbox-review').querySelector('.review-status').textContent = text; };
-const stateLabels = {waiting: 'Waiting for the PC', proposed: 'Ready to review', failed: 'Could not be read'};
-function inboxChip(items) {
+const stateLabels = {waiting: 'Waiting for the PC', failed: 'Could not be read'};
+function inboxChip(items, changes = 0) {
   const chip = byId('inbox-chip');
-  const review = items.filter(item => item.state === 'proposed').length;
-  const waiting = items.length - review;
-  chip.hidden = !items.length;
-  chip.textContent = [review && review + ' to review', waiting && waiting + ' waiting'].filter(Boolean).join(' · ');
+  const failed = items.filter(item => item.state === 'failed').length;
+  const waiting = items.length - failed;
+  chip.hidden = !items.length && !changes;
+  chip.textContent = [waiting && waiting + ' waiting', failed && failed + ' not read', changes && changes + ' to approve'].filter(Boolean).join(' · ');
   chip.title = chip.ariaLabel = 'Inbox: ' + chip.textContent;
 }
 async function loadInbox() {
   if (!inbox) return [];
   const session = inbox;
-  const items = await inbox.items();
+  // The PC makes the skills folder with its first drafted change, possibly after sign-in.
+  if (skillDrive && !skillDrive.skillsId && drive?.folderId) await skillDrive.openSkills(drive.folderId).catch(() => {});
+  const [items, changes] = await Promise.all([inbox.items(), skillDrive ? skillDrive.cached().catch(() => []) : []]);
   if (session !== inbox) return [];
-  inboxChip(items);
+  const open = changes.filter(c => c.state === 'proposed');
+  inboxChip(items, open.length);
   byId('inbox-items').replaceChildren(...items.map(item => {
     const row = node('li');
-    const name = node('span', item.name);
     const state = node('span', stateLabels[item.state] ?? item.state);
     state.className = 'inbox-state inbox-' + item.state;
-    row.append(name, state);
-    if (item.state === 'proposed') {
-      const open = node('button', 'Review');
-      open.type = 'button';
-      open.addEventListener('click', () => review(item));
-      row.append(open);
-    }
+    row.append(node('span', item.name), state);
     if (item.state === 'failed') {
-      const why = node('button', 'Why?');
-      why.type = 'button';
-      why.addEventListener('click', () => review(item));
       const retry = node('button', 'Try again');
       retry.type = 'button';
+      inbox.read(item.id).then(data => { if (data.proposal?.error) row.title = 'The PC could not read this upload: ' + data.proposal.error; }).catch(() => {});
       retry.addEventListener('click', async () => {
         retry.disabled = true;
         try { await inbox.retry(item.id); await loadInbox(); } catch (error) { inboxStatus(error.message); retry.disabled = false; }
       });
-      row.append(why, retry);
+      row.append(retry);
     }
     return row;
   }));
   if (!items.length) byId('inbox-items').append(node('li', 'Nothing waiting.'));
+  // Skill changes the PC drafted (EP-4): one tap to approve or reject; the PC applies the answer.
+  byId('skill-changes').hidden = !changes.length;
+  byId('skill-change-list').replaceChildren(...changes.map(({fileId, state, change}) => {
+    const row = node('li');
+    row.className = 'skill-change';
+    const head = node('strong', change.title);
+    const why = node('p', change.reason || 'A new way of reading this kind of upload.');
+    why.className = 'muted';
+    const details = node('details');
+    details.append(node('summary', 'What it says'), node('p', change.text));
+    row.append(head, why, details);
+    if (state !== 'proposed') {
+      row.append(node('p', state === 'approved' ? 'Approved · your PC applies it at its next run.' : 'Rejected.'));
+      return row;
+    }
+    const actions = node('div');
+    actions.className = 'actions';
+    for (const [decision, label] of [['approved', 'Approve'], ['rejected', 'Reject']]) {
+      const button = node('button', label);
+      button.type = 'button';
+      if (decision === 'approved') button.className = 'primary';
+      button.addEventListener('click', async () => {
+        for (const b of actions.querySelectorAll('button')) b.disabled = true;
+        try { await skillDrive.answer(fileId, decision); await loadInbox(); }
+        catch (error) { inboxStatus(error.message); for (const b of actions.querySelectorAll('button')) b.disabled = false; }
+      });
+      actions.append(button);
+    }
+    row.append(actions);
+    return row;
+  }));
   return items;
 }
-async function review(item) {
-  reviewStatus('');
-  const session = inbox;
-  const data = await inbox.read(item.id).catch(error => { inboxStatus(error.message); return null; });
-  if (!data || session !== inbox) return;
-  const {note, proposal} = data;
-  reviewing = {id: item.id, facts: []};
-  byId('review-title').textContent = note.file?.name ?? 'Note';
-  const when = proposal?.processedAt ? new Date(proposal.processedAt).toLocaleString() : '';
-  byId('review-meta').textContent = ['Uploaded ' + new Date(note.uploadedAt).toLocaleString(), note.note && '“' + note.note + '”',
-    when && 'read ' + when + (proposal.model ? ' by ' + proposal.model : '') + (proposal.pc ? ' on ' + proposal.pc : '')].filter(Boolean).join(' · ');
-  const container = byId('review-facts');
-  container.replaceChildren();
-  if (proposal?.error) {
-    container.append(node('p', 'The PC could not read this upload: ' + proposal.error));
-  } else {
-    const source = note.file?.name ?? 'Inbox note';
-    for (const [i, raw] of (proposal?.facts ?? []).entries()) {
-      try { reviewing.facts.push(validateFact({...raw, origin: 'extraction', source, upload: item.id})); }
-      catch { container.append(node('p', 'One proposed fact was invalid and is left out.')); continue; }
-      const fact = reviewing.facts.at(-1);
-      const label = node('label');
-      const checkbox = node('input');
-      checkbox.type = 'checkbox';
-      checkbox.checked = true;
-      checkbox.value = reviewing.facts.length - 1;
-      const measurements = fact.measurements.map(m => [m.metric, m.raw, m.unit].filter(Boolean).join(' ')).join(' · ');
-      label.append(checkbox, node('span', [types[fact.type], fact.title, dateDescription(fact), fact.body, measurements].filter(Boolean).join(' · ')));
-      container.append(label);
-    }
-    if (!reviewing.facts.length) container.append(node('p', 'No facts were found in this upload.'));
-  }
-  byId('review-add').hidden = !reviewing.facts.length;
-  byId('inbox-review').hidden = false;
-  byId('inbox-review').scrollIntoView({block: 'nearest'});
-}
-async function finishReview(add) {
-  if (!reviewing || !inbox) return;
-  const items = add ? [...byId('review-facts').querySelectorAll('input:checked')].map(input => reviewing.facts[Number(input.value)]) : [];
-  if (add && !items.length) return reviewStatus('Check at least one fact, or choose Add none.');
-  const {id} = reviewing;
-  byId('review-add').disabled = byId('review-reject').disabled = true;
-  try {
-    if (items.length) addOperations(items.map(fact => upsert(fact)), true);
-    await inbox.finish(id, {added: items.length});
-    reviewing = null;
-    byId('inbox-review').hidden = true;
-    inboxStatus(items.length ? 'Added ' + items.length + ' facts. The upload is kept in inbox/done.' : 'Nothing added. The upload is kept in inbox/done.');
-    await loadInbox();
-  } catch (error) { reviewStatus(error.message); }
-  finally { byId('review-add').disabled = byId('review-reject').disabled = false; }
-}
-byId('review-add').addEventListener('click', () => finishReview(true));
-byId('review-reject').addEventListener('click', () => finishReview(false));
 async function openInbox() {
   open('inbox-dialog');
-  byId('inbox-review').hidden = true;
   await loadInbox().catch(error => inboxStatus(error.message));
 }
 byId('inbox-open').addEventListener('click', openInbox);
@@ -360,9 +361,9 @@ inboxForm.addEventListener('submit', async event => {
   button.disabled = true;
   inboxStatus('Saving to Google Drive…');
   try {
-    await inbox.add({note: String(data.get('note')), date: String(data.get('date')) || null, file: file?.size ? file : null});
+    await inbox.add({note: String(data.get('note')), file: file?.size ? file : null});
     inboxForm.reset();
-    inboxStatus('Added to the inbox. Your PC will read it.');
+    inboxStatus('Sent. Your PC will read it.');
     await loadInbox();
   } catch (error) { inboxStatus(error.message); }
   finally { button.disabled = false; }
@@ -558,6 +559,7 @@ signIn.addEventListener('click', async () => {
     const remote = await connection.sync(new Map());
     drive = connection;
     inbox = new InboxDrive(token);
+    skillDrive = new SkillDrive(token);
     unlocked = null;
     stored = remote;
     const folder = byId('drive-folder');
@@ -568,7 +570,7 @@ signIn.addEventListener('click', async () => {
     byId('journal').hidden = false;
     refresh(true);
     byId('timeline-title').focus();
-    inbox.open(connection.folderId).then(loadInbox).catch(error => notice(error.message));
+    Promise.all([inbox.open(connection.folderId), skillDrive.openSkills(connection.folderId)]).then(loadInbox).catch(error => notice(error.message));
   } catch (error) {
     authStatus(error.message);
   } finally {
@@ -583,11 +585,10 @@ byId('disconnect').addEventListener('click', () => {
   clearTimeout(syncTimer);
   if (drive) drive.clear();
   drive = null;
-  inbox = reviewing = null;
+  inbox = skillDrive = null;
   inboxChip([]);
   byId('inbox-items').replaceChildren();
-  byId('review-facts').replaceChildren();
-  byId('inbox-review').hidden = true;
+  byId('skill-change-list').replaceChildren();
   inboxForm.reset();
   inboxStatus('');
   stored.clear();

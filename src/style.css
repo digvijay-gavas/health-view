@@ -125,6 +125,8 @@ button:disabled { opacity: .55; cursor: wait; }
 .marker:is([data-kind="meal"],[data-kind="fast"]) { --mark: var(--food); }
 .marker-dot { width: 13px; height: 13px; border-radius: 50%; background: var(--mark); display: grid; place-items: center; }
 .marker.approximate .marker-dot { background: var(--canvas); border: 2px dashed var(--mark); }
+/* Not checked yet (EP-4): hollow with a ring, also for small daily dots. */
+.marker.unverified .marker-dot { background: var(--canvas); border: 2px solid var(--mark); box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3.5px var(--mark); }
 /* Routine daily readings: a small dot on the line with a modest hit area so neighbours stay tappable. */
 .marker.daily { width: 28px; height: 28px; z-index: 0; }
 .marker.daily .marker-dot { width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--canvas); }
@@ -194,3 +196,13 @@ dialog input, dialog textarea, dialog select { min-width: 0; max-width: 100%; }
 .inbox-failed { color: #a1452f; }
 #review-facts label { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
 #review-facts label input { margin-top: 4px; }
+
+/* Inbox facts and skill changes (EP-4) */
+.verify { border-top: 1px solid var(--line); margin-top: .8rem; padding-top: .6rem; }
+.verification[data-state="unverified"] { font-weight: 600; }
+.verify .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.skill-change { display: block; }
+.skill-change details p { white-space: pre-wrap; font-size: .9rem; }
+.skill-change .actions { display: flex; gap: .5rem; margin-top: .4rem; }
+.file-pick input { font-size: 1rem; }
+.small { font-size: .85rem; }

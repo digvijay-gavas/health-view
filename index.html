@@ -67,19 +67,19 @@
         <div id="bands" aria-hidden="true"></div>
         <div id="markers"></div>
         <div id="ranges" role="group" aria-label="Parameters outside their range, as lines over time"></div>
-        <p id="empty">Add a fact or import a record to start your timeline.</p>
+        <p id="empty">Add a photo, PDF or note with + to start your timeline.</p>
       </div>
       <div class="timeline-footer">
         <p id="notice" role="status"></p>
       </div>
     </section>
-    <button type="button" id="add" class="primary fab" aria-label="Add fact" title="Add fact">
+    <button type="button" id="add" class="primary fab" aria-label="Add to inbox" title="Add a photo, PDF or note">
       <svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     </button>
   </main>
 
   <dialog id="fact-dialog" aria-labelledby="fact-heading">
-    <div class="dialog-head"><h2 id="fact-heading">Add a fact</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <div class="dialog-head"><h2 id="fact-heading">Edit fact</h2><button type="button" data-close aria-label="Close">×</button></div>
     <form id="fact-form">
       <label>Category<select name="type" id="fact-type"></select></label>
       <label>Title<input name="title" required maxlength="240" placeholder="Morning jog, weight, or a missed meal"></label>
@@ -113,7 +113,15 @@
       <p id="detail-body" class="prose"></p>
       <dl id="detail-measurements"></dl>
       <p id="detail-source" class="muted"></p>
-      <p id="detail-upload" class="muted" hidden>From inbox upload · <a id="detail-upload-link" target="_blank" rel="noopener noreferrer">open the original in Drive</a></p>
+      <div id="detail-upload" class="verify" hidden>
+        <p><span id="detail-verification" class="verification"></span> · <a id="detail-upload-link" target="_blank" rel="noopener noreferrer">open the original in Drive</a></p>
+        <p id="detail-note" class="muted" hidden></p>
+        <div id="verify-actions" class="actions">
+          <button id="verify-fact" type="button" class="primary">Looks right</button>
+          <button id="fix-fact" type="button">Fix</button>
+        </div>
+        <p id="verify-status" class="form-status" role="status"></p>
+      </div>
       <button id="edit-fact" type="button">Edit fact</button>
     </article>
   </dialog>
@@ -129,25 +137,22 @@
   </dialog>
 
   <dialog id="inbox-dialog" aria-labelledby="inbox-heading">
-    <div class="dialog-head"><h2 id="inbox-heading">Inbox</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <div class="dialog-head"><h2 id="inbox-heading">Add to inbox</h2><button type="button" data-close aria-label="Close">×</button></div>
     <form id="inbox-form">
-      <p class="muted">Add a photo or PDF of a report, prescription or receipt, or just a note. It is saved in your health-data folder in Google Drive; your PC turns it into proposed facts (daily, or when you press “Process inbox now” there), and you review them here.</p>
-      <label>Note (optional with a file)<textarea name="note" rows="3" maxlength="12000"></textarea></label>
-      <label>Date it is about (optional)<input name="date" type="date"></label>
-      <label>Report or photo (optional)<input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"></label>
-      <button type="submit" class="primary">Add to inbox</button>
+      <label class="file-pick">Photo or PDF<input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"></label>
+      <label>Note (optional with a photo)<textarea name="note" rows="2" maxlength="12000" placeholder="Anything the reader should know, or a correction"></textarea></label>
+      <button type="submit" class="primary">Send</button>
       <p class="form-status" role="status"></p>
+      <p class="muted small">Your PC reads it (daily, or with “Process inbox now”) and puts it on the timeline. Readings it is not sure of get a hollow dot until you check them.</p>
     </form>
-    <h3>Waiting and to review</h3>
-    <ul id="inbox-items" class="inbox-items"></ul>
-    <div id="inbox-review" hidden>
-      <h3 id="review-title"></h3>
-      <p id="review-meta" class="muted"></p>
-      <div id="review-facts"></div>
-      <button type="button" id="review-add" class="primary">Add checked facts</button>
-      <button type="button" id="review-reject">Add none</button>
-      <p class="review-status form-status" role="status"></p>
-    </div>
+    <section id="skill-changes" hidden>
+      <h3>New ways of reading uploads</h3>
+      <ul id="skill-change-list" class="inbox-items"></ul>
+    </section>
+    <section id="inbox-waiting">
+      <h3>Waiting for the PC</h3>
+      <ul id="inbox-items" class="inbox-items"></ul>
+    </section>
   </dialog>
   <dialog id="export-dialog" aria-labelledby="export-heading">
     <div class="dialog-head"><h2 id="export-heading">Export</h2><button type="button" data-close aria-label="Close">×</button></div>

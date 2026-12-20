@@ -246,6 +246,8 @@ export class TimelineView {
       button.classList.toggle('cluster', cluster);
       button.classList.toggle('daily', Boolean(group.daily));
       button.classList.toggle('approximate', !cluster && !group.daily && (events[0] ?? group.items[0]).precision !== 'day');
+      // An inbox reading the PC was not sure of (EP-4): a hollow dot until the owner checks it.
+      button.classList.toggle('unverified', group.items.some(fact => fact.verification === 'unverified'));
       button.dataset.kind = group.type;
       button.group = group;
       button.setAttribute('aria-label', [group.label, group.counts !== group.label ? group.counts : '', period].filter(Boolean).join(' · '));

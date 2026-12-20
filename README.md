@@ -131,19 +131,34 @@ part of what is shipped.
 
 ## Inbox: reports, prescriptions, receipts and notes
 
-In the menu, **Inbox** takes a photo or PDF (under 8 MB), a note, or both, with an optional
-date. It is saved in your Google Drive under `health-data/inbox/<upload>/`: the original
-file as uploaded and a `note.json` with what you typed and when.
+The round **+** opens the inbox: choose a photo or PDF (under 8 MB), add a note if you like,
+and press **Send**. No date is asked; it comes from the photo, the PDF or your note. The
+upload is saved in your Google Drive under `health-data/inbox/<upload>/`: the original file
+as uploaded and a `note.json` with what you typed and when.
 
 Your PC reads new uploads with Claude Code once a day (21:00 by default) or when you press
 **Process inbox now** on Health View's page in View Back Admin. The model is a setting there
-(Sonnet by default). Claude runs without tools and must answer in a fixed format. The result
-is written beside the upload as `proposal.json`, with when, on which PC and by which model it
-was read. Nothing reaches the timeline until you review it: the inbox shows what is ready,
-you check the facts to add, and the upload moves to `health-data/inbox/done/` with
-everything in it. Each added fact keeps a link to its upload, so its detail view opens the
-original in Drive. An upload Claude could not read shows why, and **Try again** sends it
-back.
+(Sonnet by default). Claude runs without tools and must answer in a fixed format. First it
+names the kind of upload; each kind you have approved has a **skill**, the way that kind is
+read. Then it reads the upload with that skill.
+
+The facts go on the timeline straight away:
+
+- **Trusted:** read with a skill you have accepted before, and every check passed (a date, a
+  unit, not unclear, not already there that day, close to the last value). Shown like any
+  other fact.
+- **Not checked yet:** a new kind of upload, a failed check, or something hard to read.
+  Shown with a hollow dot until you open it and tap **Looks right** (or **Fix**).
+
+A note can also correct an earlier reading ("the 4 Dec weight was 68.8"): the PC fixes that
+fact, and the old value stays in the journal's history. When an upload teaches something new,
+the PC drafts a change to the skill. It appears in the inbox under **New ways of reading
+uploads** for you to approve or reject with one tap. Only approved skills are used.
+
+Every fact from an upload keeps a link to it, so its detail view opens the original in Drive
+and shows your note. Read uploads move to `health-data/inbox/done/` with a `proposal.json`
+saying what was read, with which skill and model, on which PC and when. An upload Claude
+could not read shows why, and **Try again** sends it back.
 
 Claude Code is found at `HEALTH_CLAUDE_EXECUTABLE`, or where it is usually installed on
 Windows.
