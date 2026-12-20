@@ -75,16 +75,15 @@ runtime directory and is passed to the browser in the URL fragment as before.
 3. For setup, enable Drive API and register the exact Health View origin with
    the existing OAuth client in Google Cloud.
 
-Health View requests `drive.file` and `drive.appdata` access. Journal files in
-`health-data` are encrypted before upload. The browser derives the encryption
-key from the PIN and random account-specific key material kept separately in
-the application's hidden Drive data. Use the same Google account and Market
-View PIN on each device. OAuth tokens, the PIN and decrypted facts stay in the
-browser session.
+Health View requests full `drive` access (plus `drive.appdata`, only to move older
+journals over). Journal changes are saved as plain JSON files in `health-data`, like
+Market View's `market-data` ([ARC-0003](docs/ARC-0003.md)): they are protected by
+who can open your Google Drive, not by the PIN. The PIN only unlocks the sign-in
+settings. OAuth tokens stay in the browser session.
 
-If you saved changes with the earlier passphrase-based version, export its
-journal and import that JSON into this version to move your data to the new
-folder.
+Journals saved before ARC-0003 were encrypted. On the next sign-in with your PIN, the
+website rewrites each encrypted file as a plain one and moves the encrypted file to
+Drive trash; until then the PC tools say the website needs one sign-in.
 
 ## PC tools (through View Back)
 
@@ -99,14 +98,12 @@ One-time setup on a PC:
 1. Clone `view-back` next to this repo and run `npm run register` here.
 2. Open **View Back Admin** (double-click `View Back Admin.vbs` in view-back, or
    `npm run admin`), connect Google and open **Health View**.
-3. Save your Market View PIN there. **Check account** reads the journal and reports only
-   a count.
+3. **Check account** reads the journal and reports only a count. For the developer
+   viewer, also save your Market View PIN there (it fills the website's PIN screen).
 
-The PC needs nothing copied from the website: the journal key record lives in the
-`health-data` folder, and journal files are tagged with public Drive `properties`, so the
-PC app can read both. The website moves journals made before this (key in its hidden
-app-data folder, private tags) over by itself on its next sign-in; until then the PC
-reports that the website needs one sign-in. The PC never creates a journal.
+The PC reads the same plain journal files in `health-data` and needs no PIN for them.
+It never creates a journal: until the website has made one (or rewritten an older,
+encrypted one) it asks for one sign-in on the website.
 
 ### Publisher
 
@@ -115,9 +112,9 @@ npm run publish -- "C:\private\medical_history.md" --dry-run
 npm run publish -- "C:\private\medical_history.md"
 ```
 
-The publisher uses View Back's Google login and the PIN saved on the Health View page,
-the same Drive adapter and encryption as the timeline, skips existing journal changes,
-and reads the uploaded encrypted changes back to verify the result. The dry run works
+The publisher uses View Back's Google login and the same Drive adapter as the timeline,
+skips existing journal changes, and reads the uploaded changes back to verify the
+result. The dry run works
 without Google and prints only counts.
 
 ### Local viewer with your data (developer only)

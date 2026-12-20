@@ -25,27 +25,25 @@ function fakeContext({connected = true} = {}) {
     google: {status: async () => ({connected}), accessToken: async () => { if (!connected) throw new Error('GOOGLE_LOGIN_REQUIRED'); return 'synthetic-access'; }}};
 }
 
-test('the Health View page saves only a PIN that opens Health View, and checks the journal without showing it', async () => {
+test('the Health View page checks the journal without a PIN or showing it, and saves only a PIN that opens Health View', async () => {
   const ctx = fakeContext();
   const opened = [];
   const service = new HealthPC(ctx, {unlock: async pin => { if (pin !== PIN) throw new Error('PIN'); },
-    drive: (token, pin) => ({load: async () => { opened.push([token, pin]); return new Map([['a', {}], ['b', {}]]); }, clear() {}}),
+    drive: token => ({load: async () => { opened.push(token); return new Map([['a', {}], ['b', {}]]); }, clear() {}}),
     viewer: async () => ({url: 'http://127.0.0.1:5188/', server: {close: done => done()}})});
   assert.deepEqual(await service.status(), {pin: false, google: true, check: null, viewer: null});
   await assert.rejects(service.openViewer(), /PIN_REQUIRED/);
   await assert.rejects(service.savePin({pin: '12'}), /PIN_FORMAT/);
   await assert.rejects(service.savePin({pin: '000000'}), /WRONG_PIN/);
-  assert.deepEqual((await service.verify()).error, 'PIN_REQUIRED');
-  await service.savePin({pin: PIN});
-  assert.deepEqual(await ctx.secrets.read(), {pin: PIN});
   const check = await service.verify();
   assert.deepEqual([check.ok, check.changes], [true, 2]);
-  assert.deepEqual(opened, [['synthetic-access', PIN]]);
+  assert.deepEqual(opened, ['synthetic-access']);
+  await service.savePin({pin: PIN});
+  assert.deepEqual(await ctx.secrets.read(), {pin: PIN});
   assert.equal((await service.openViewer()).url, 'http://127.0.0.1:5188/');
   await service.forgetPin();
   assert.deepEqual(await service.status(), {pin: false, google: true, check: null, viewer: null});
   const offline = new HealthPC(fakeContext({connected: false}), {unlock: async () => {}});
-  await offline.savePin({pin: PIN});
   assert.equal((await offline.verify()).error, 'GOOGLE_LOGIN_REQUIRED');
 });
 

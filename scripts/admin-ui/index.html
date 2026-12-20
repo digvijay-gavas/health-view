@@ -10,13 +10,13 @@
   <section class="panel"><div class="section-head"><div><p class="eyebrow">01 / GOOGLE</p><h2>Google Drive</h2></div><span id="google-state" class="badge">Not connected</span></div>
    <p>The PC tools use View Back’s Google login, shared by every view app on this PC. Connect or change it on <a href="/">View Back Admin</a>.</p>
   </section>
-  <section class="panel"><div class="section-head"><div><p class="eyebrow">02 / PIN</p><h2>Journal PIN</h2></div><span id="pin-state" class="badge">Not saved</span></div>
-   <p>Your journal opens only with your PIN (the Market View PIN). Save it once so the publisher and the local viewer can read the journal. It is sealed for this Windows user.</p>
+  <section class="panel"><div class="section-head"><div><p class="eyebrow">02 / PIN</p><h2>PIN for the local viewer</h2></div><span id="pin-state" class="badge">Not saved</span></div>
+   <p>The Market View PIN unlocks the website's sign-in settings. Save it once so the local viewer below can get past the PIN screen for you. The journal itself needs no PIN. It is sealed for this Windows user.</p>
    <form id="pin-form"><label for="pin">PIN</label><input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4,12}" maxlength="12" autocomplete="off" required><div class="actions"><button type="submit" id="save-pin">Save PIN</button><button type="button" id="forget-pin" class="secondary">Forget PIN</button></div></form>
    <p id="pin-result" class="feedback" role="status" hidden></p>
   </section>
   <section class="panel"><div class="section-head"><div><p class="eyebrow">03 / CHECK</p><h2>Can this PC read the journal?</h2></div></div>
-   <p>Reads the journal with the saved Google login and PIN, and reports only how many changes it found.</p>
+   <p>Reads the journal with View Back's Google login, and reports only how many changes it found.</p>
    <div class="actions"><button type="button" id="check">Check account</button></div>
    <p id="check-result" class="feedback" role="status" hidden></p>
   </section>

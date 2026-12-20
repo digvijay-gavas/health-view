@@ -1,5 +1,5 @@
-// Publishes a private Markdown history to the encrypted journal in health-data, as the PC tools do:
-// signed in through View Back (the shared PC Google login) with the PIN saved in View Back Admin.
+// Publishes a private Markdown history to the journal in health-data, signed in through View Back
+// (the shared PC Google login).
 //
 //   npm run publish -- PRIVATE_HISTORY.md [--dry-run]
 import {readFile, realpath} from 'node:fs/promises';
@@ -13,7 +13,7 @@ import {privatePath} from './ingest.mjs';
 export async function publishJournal(drive, operations) {
   const target = new Map(operations.map(op => [op.id, op]));
   const previous = await drive.sync(target);
-  // Re-read through the same folder discovery and decryption used by the timeline.
+  // Re-read through the same folder discovery and parsing used by the timeline.
   // Bypass the writer's batch cache to verify Drive actually returns the bytes.
   drive.cache.clear();
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -26,14 +26,12 @@ export async function publishJournal(drive, operations) {
   throw new Error('Drive did not return every journal change after publishing. Retry safely to verify.');
 }
 
-// The PC's Google app cannot see the website's hidden app-data folder (ARC-0002).
-export const pcDrive = (token, pin, fetcher) => new JournalDrive(token, pin, fetcher, {appData: false});
+// The PC's Google app cannot see the website's hidden app-data folder (ARC-0002, ARC-0003).
+export const pcDrive = (token, fetcher) => new JournalDrive(token, null, fetcher, {appData: false});
 
-// The saved PIN and a fresh access token from the module's View Back context.
+// A fresh access token from the module's View Back context.
 export async function pcAccount(ctx) {
-  const pin = (await ctx.secrets.read())?.pin;
-  if (typeof pin !== 'string') throw new Error('PIN_REQUIRED');
-  return {pin, token: await ctx.google.accessToken()};
+  return {token: await ctx.google.accessToken()};
 }
 
 async function main() {
@@ -49,13 +47,13 @@ async function main() {
   console.log('Validated ' + facts.length + ' facts and ' + facts.reduce((count, fact) => count + fact.measurements.length, 0) + ' measurements.');
   if (values['dry-run']) return;
   const {viewBack} = await import('./view-back.mjs');
-  const {pin, token} = await pcAccount(await (await viewBack()).contextFor('health-view')).catch(error => {
-    if (/PIN_REQUIRED|GOOGLE_LOGIN_REQUIRED|DESKTOP_CLIENT_REQUIRED|MODULE_NOT_REGISTERED/.test(error.message)) {
-      throw new Error('Open View Back Admin: connect Google and save the Health View PIN first (' + error.message + ').');
+  const {token} = await pcAccount(await (await viewBack()).contextFor('health-view')).catch(error => {
+    if (/GOOGLE_LOGIN_REQUIRED|DESKTOP_CLIENT_REQUIRED|MODULE_NOT_REGISTERED/.test(error.message)) {
+      throw new Error('Open View Back Admin and connect Google first (' + error.message + ').');
     }
     throw error;
   });
-  const result = await publishJournal(pcDrive(token, pin, (url, options) => fetch(url, {...options, signal: AbortSignal.timeout(30_000)})), operations);
+  const result = await publishJournal(pcDrive(token, (url, options) => fetch(url, {...options, signal: AbortSignal.timeout(30_000)})), operations);
   console.log('Verified ' + result.verified + ' journal changes in health-data (' + result.added + ' new).');
 }
 

@@ -1,6 +1,6 @@
-// Health View's page in View Back Admin (http://127.0.0.1:5186/m/health-view/): save the PIN the PC
-// tools need, check that the shared Google login can read the journal, and start the local viewer
-// for the developer. Google itself is connected on View Back's own page.
+// Health View's page in View Back Admin (http://127.0.0.1:5186/m/health-view/): check that the shared
+// Google login can read the journal, and, for the developer, save the PIN the local viewer types
+// into the website's PIN screen and start that viewer. Google is connected on View Back's own page.
 import {DEV_PORT, startDevLocal} from './dev-local.mjs';
 import {pcAccount, pcDrive} from './publish.mjs';
 import {oauthConfig} from '../src/oauth-config.js';
@@ -38,12 +38,12 @@ export class HealthPC {
 
   async forgetPin() { await this.closeViewer(); await this.ctx.secrets.remove(); this.check = null; }
 
-  // Proves Google, Drive and the PIN together, without reporting any journal content.
+  // Proves Google and Drive together, without reporting any journal content.
   async verify() {
     const at = new Date().toISOString();
     try {
-      const {pin, token} = await pcAccount(this.ctx);
-      const drive = this.drive(token, pin);
+      const {token} = await pcAccount(this.ctx);
+      const drive = this.drive(token);
       const changes = await drive.load();
       drive.clear();
       this.check = {ok: true, at, changes: changes.size};

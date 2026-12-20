@@ -29,14 +29,14 @@ no credentials), tell the user instead of guessing the conventions.
 | Piece | Here |
 | --- | --- |
 | Static viewer | `index.html` + `src/` (`app.js` shell; pure modules `journal.js`, `timeline.js`, `model.js`) |
-| Store | Google Drive `health-data`: encrypted journal batches (`src/journal-drive.js`, `src/vault.js`) |
+| Store | Google Drive `health-data`: plain JSON journal batches (`src/journal-drive.js`; ARC-0003) |
 | Local helpers | `scripts/ingest.mjs` (loopback extraction API using Claude Code CLI), `scripts/publish.mjs` (encrypted PC publisher) |
 | PC host | View Back (`../view-back`, private): Google login, admin page, dev bypass. This repo's part is `view-back.module.mjs` + `scripts/pc.mjs` (ARC-0002) |
 | PIN / OAuth | Same PIN as market-view unlocks the encrypted client ID (`src/oauth-config.js`) |
-| Decisions | `docs/ARC-0001.md` (private journal and proportional timeline), `docs/ARC-0002.md` (PC tools in View Back) |
+| Decisions | `docs/ARC-0001.md` (private journal and proportional timeline), `docs/ARC-0002.md` (PC tools in View Back), `docs/ARC-0003.md` (plain journal) |
 
-Health data is more sensitive than market data: journal content stays encrypted in
-Drive, fixtures and demo data (`src/demo.js`) are synthetic only, and nothing
+Health data is more sensitive than market data: the journal is plain JSON in Drive
+for now (ARC-0003, the owner's choice until shared encryption is designed), so fixtures and demo data (`src/demo.js`) are synthetic only, and nothing
 health-related goes into logs, commit messages or tests.
 
 Dev server: `npm run dev` on 5187.
